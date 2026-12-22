@@ -1,13 +1,22 @@
-import { BRUSH, Gas, Params, R, SINK, SOURCE, TICK } from "./gas";
+import { BRUSH, Gas, MIN_FRICTION, Params, R, SINK, SOURCE, TICK } from "./gas";
+import { History } from "./history";
 import { Particles } from "./particles";
+import { Clock, PerfMeter } from "./perf";
+import { RouteMeter } from "./routes";
 import { DEFAULTS, FRICTION_NOISE, HEAT_NOISE, loadScene, noise, SceneId } from "./scenes";
-import { markers, Mode, paintField, Range } from "./view";
+import { Extent, markers, Mode, paintField, Range } from "./view";
 
 // Glue between solver, canvases and pointer. The solver only changes data, view.ts only draws it.
 
 const STEP_BUDGET = 14; // ms of solver time per frame
 const HUD_PERIOD = 125; // ms
 const STRENGTH: Partial<Record<Mode, number>> = { temperature: 500, friction: 10, heat: 60 }; // brush, units per s
+
+export const SPEEDS = [1, 2, 4] as const;
+export type Speed = (typeof SPEEDS)[number];
+
+/** History channels. The pressure ones start at 0, the temperature ones at HISTORY.per. */
+export const HISTORY = { mean: 0, min: 1, max: 2, pin: 3, route: 4, per: 6 }; // room for two routes
 
 interface Panel {
   ctx: CanvasRenderingContext2D;
@@ -29,11 +38,14 @@ export class Engine {
   gas = new Gas(64, { ...DEFAULTS });
   scene: SceneId = "noise";
   paused = false;
+  speed: Speed = 1;
   tracers = false;
   hover: { panel: Panel; x: number; y: number } | null = null;
-  fps = 0;
-  rate = 0; // simulated seconds per real second
-  tickMs = 0;
+  pin: { x: number; y: number } | null = null; // probe cell for the graphs, as fractions of the box
+  pinning = false; // the next press on a view places the pin
+  routes: RouteMeter[] = [];
+  readonly history = new History(2 * HISTORY.per);
+  readonly perf = new PerfMeter();
 
   readonly ranges: Record<Mode, Range> = {
     pressure: new Range(),
@@ -43,8 +55,18 @@ export class Engine {
     friction: new Range(),
     heat: new Range(),
   };
+  readonly extents: Record<Mode, Extent> = {
+    pressure: { min: 0, max: 0 },
+    temperature: { min: 0, max: 0 },
+    speed: { min: 0, max: 0 },
+    direction: { min: 0, max: 0 },
+    friction: { min: 0, max: 0 },
+    heat: { min: 0, max: 0 },
+  };
 
   private readonly particles = new Particles();
+  private readonly clock = new Clock();
+  private readonly sample = new Float32Array(2 * HISTORY.per);
   private readonly panels = new Map<HTMLCanvasElement, Panel>();
   private readonly listeners = { hud: new Set<() => void>(), change: new Set<() => void>() };
   private readonly buffer = document.createElement("canvas"); // one pixel per cell
@@ -54,8 +76,9 @@ export class Engine {
   private stroke: Stroke | null = null;
   private fricPeak = 0;
   private heatPeak = 0;
-  private debt = 0; // real time not yet simulated, s
+  private stepMs = 0; // solver time of the ticks in this frame
   private seed = 100;
+  private loaded: SceneId | null = null;
 
   constructor() {
     this.load("noise", 64);
@@ -66,6 +89,7 @@ export class Engine {
     return () => void this.listeners[event].delete(fn);
   }
 
+  /** (Re)build a scene. The pinned cell stays unless the scene changes. */
   load(scene: SceneId, N: number) {
     if (this.gas.N !== N) this.gas = new Gas(N, { ...DEFAULTS });
     if (this.buffer.width !== N || !this.image) {
@@ -75,12 +99,19 @@ export class Engine {
     }
     this.scene = scene;
     this.stroke = null;
-    this.debt = 0;
-    loadScene(this.gas, scene);
+    this.pinning = false;
+    const setup = loadScene(this.gas, scene);
+    if (this.loaded !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
+    this.loaded = scene;
+    this.routes = (setup.routes ?? []).map((r) => new RouteMeter(r));
+    this.clock.reset();
     this.particles.reset();
-    this.marks = markers(this.gas);
+    this.remark();
     this.measureMaps();
     this.updateRanges(Infinity);
+    this.history.clear();
+    this.record();
+    this.perf.reset();
     this.emit("change");
   }
 
@@ -91,7 +122,13 @@ export class Engine {
 
   setPaused(paused: boolean) {
     this.paused = paused;
-    this.debt = 0;
+    this.clock.reset();
+    this.emit("change");
+  }
+
+  setSpeed(speed: Speed) {
+    this.speed = speed;
+    this.clock.reset();
     this.emit("change");
   }
 
@@ -110,33 +147,92 @@ export class Engine {
 
   clearCells() {
     this.gas.type.fill(0);
-    this.marks = markers(this.gas);
+    this.remark();
+  }
+
+  setPinning(on: boolean) {
+    this.pinning = on;
+    this.emit("change");
+  }
+
+  /** Pin the cell at x, y (cell units), or unpin it if it is pinned already. */
+  togglePin(x: number, y: number) {
+    const N = this.gas.N, cx = Math.floor(x), cy = Math.floor(y);
+    const same = this.pin && Math.floor(this.pin.x * N) === cx && Math.floor(this.pin.y * N) === cy;
+    this.pin = same ? null : { x: (cx + 0.5) / N, y: (cy + 0.5) / N };
+    this.pinning = false;
+    this.history.erase(HISTORY.pin);
+    this.history.erase(HISTORY.per + HISTORY.pin);
+    this.emit("change");
+  }
+
+  /** Array index of the pinned cell. */
+  pinCell() {
+    if (!this.pin) return null;
+    const { N, W } = this.gas;
+    const x = Math.min(N - 1, Math.floor(this.pin.x * N)), y = Math.min(N - 1, Math.floor(this.pin.y * N));
+    return (y + 1) * W + x + 1;
   }
 
   /** One solver tick. Also what the Step button does while paused. */
   tick() {
-    this.gas.step();
-    if (this.tracers) this.particles.step(this.gas, TICK);
+    const g = this.gas, before = g.time, start = performance.now();
+    g.step();
+    this.stepMs += performance.now() - start;
+    const dt = g.time - before; // less than TICK when the substep limit slows very hot gas down
+    if (this.tracers) this.particles.step(g, dt, this.marks.sources);
+    for (const r of this.routes) r.sample(g, dt);
+    this.record();
+  }
+
+  /** One history sample of the current state. */
+  private record() {
+    const g = this.gas, s = this.sample, T = HISTORY.per, pin = this.pinCell();
+    s.fill(NaN);
+    s[HISTORY.mean] = g.pMean;
+    s[HISTORY.min] = g.pMin;
+    s[HISTORY.max] = g.pMax;
+    s[T + HISTORY.mean] = g.tMean;
+    s[T + HISTORY.min] = g.tMin;
+    s[T + HISTORY.max] = g.tMax;
+    if (pin !== null) {
+      s[HISTORY.pin] = R * g.U[pin];
+      if (g.n[pin] > 0) s[T + HISTORY.pin] = g.T[pin];
+    }
+    this.routes.forEach((r, k) => {
+      s[HISTORY.route + k] = r.p;
+      s[T + HISTORY.route + k] = r.t;
+    });
+    this.history.push(g.time, s);
   }
 
   start() {
-    let raf = 0, last = performance.now(), hudAt = last, hudTime = this.gas.time, frames = 0;
+    let raf = 0, last = performance.now(), hudAt = last;
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
-      const dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); // a hidden tab must not cause a burst
+      const interval = now - last;
+      const dt = Math.max(0, Math.min(0.1, interval / 1000)); // a hidden tab must not cause a burst
       last = now;
       this.applyStroke(dt);
-      if (!this.paused) this.advance(dt);
+
+      const g = this.gas, simBefore = g.time, t0 = performance.now();
+      this.stepMs = 0;
+      const ticks = this.paused ? 0 : this.clock.advance(dt, this.speed, STEP_BUDGET, () => this.tick());
+      const t1 = performance.now();
       this.updateRanges(dt);
       for (const [canvas, panel] of this.panels) this.draw(canvas, panel);
-      frames++;
+      this.perf.record({
+        interval,
+        solver: t1 - t0,
+        step: this.stepMs,
+        draw: performance.now() - t1,
+        ticks,
+        sim: g.time - simBefore,
+        updates: ticks * g.N * g.N * g.sub,
+      });
+
       if (now - hudAt >= HUD_PERIOD) {
-        const wall = (now - hudAt) / 1000, sim = Math.max(0, this.gas.time - hudTime);
-        this.fps += (frames / wall - this.fps) * (this.fps ? 0.2 : 1);
-        this.rate += (sim / wall - this.rate) * (this.rate ? 0.2 : 1);
         hudAt = now;
-        hudTime = this.gas.time;
-        frames = 0;
         this.emit("hud");
       }
     };
@@ -148,18 +244,8 @@ export class Engine {
     for (const fn of this.listeners[event]) fn();
   }
 
-  private advance(dt: number) {
-    const start = performance.now();
-    let ticks = 0, spent = 0;
-    this.debt += dt;
-    while (this.debt >= TICK) {
-      this.debt -= TICK;
-      this.tick();
-      ticks++;
-      spent = performance.now() - start;
-      if (spent > STEP_BUDGET) this.debt = 0; // too slow for real time: run slower, stay responsive
-    }
-    if (ticks) this.tickMs += (spent / ticks - this.tickMs) * (this.tickMs ? 0.1 : 1);
+  private remark() {
+    this.marks = markers(this.gas);
   }
 
   private updateRanges(dt: number) {
@@ -192,8 +278,12 @@ export class Engine {
     };
     const down = (e: PointerEvent) => {
       if (e.button !== 0 && e.button !== 2) return;
-      canvas.setPointerCapture(e.pointerId);
       const { x, y } = place(e);
+      if (this.pinning || e.shiftKey) {
+        this.togglePin(x, y);
+        return;
+      }
+      canvas.setPointerCapture(e.pointerId);
       const primary = (e.button === 0 && !e.ctrlKey) !== panel.swap;
       this.hover = { panel, x, y };
       this.stroke = { panel, sign: primary ? 1 : -1, put: 0, x, y, lastX: x, lastY: y };
@@ -279,7 +369,7 @@ export class Engine {
             if (s.put || g.type[i] === erase) g.type[i] = s.put;
           }
       }
-      this.marks = markers(g);
+      this.remark();
     } else if (STRENGTH[mode]) {
       // Stamp along the path so a fast stroke leaves no gaps; the dose depends on time, not on speed.
       const stamps = Math.ceil(Math.hypot(dx, dy) / (BRUSH / 2)) || 1;
@@ -288,7 +378,8 @@ export class Engine {
       for (let k = 1; k <= stamps; k++) {
         const x = s.lastX + (dx * k) / stamps, y = s.lastY + (dy * k) / stamps;
         if (mode === "temperature") g.heatBrush(x, y, dose);
-        else g.mapBrush(mode === "friction" ? g.fric : g.heat, x, y, dose);
+        else if (mode === "friction") g.mapBrush(g.fric, x, y, dose, MIN_FRICTION);
+        else g.mapBrush(g.heat, x, y, dose);
       }
       if (mode !== "temperature") this.measureMaps();
     }
@@ -301,7 +392,7 @@ export class Engine {
   private draw(canvas: HTMLCanvasElement, panel: Panel) {
     const { ctx, mode } = panel, g = this.gas, size = canvas.width, scale = size / g.N, dpr = devicePixelRatio;
     const off = (mode === "friction" && !g.par.fricOn) || (mode === "heat" && !g.par.heatOn);
-    paintField(mode, g, this.ranges[mode], this.pixels);
+    paintField(mode, g, this.ranges[mode], this.pixels, this.extents[mode]);
     this.buffer.getContext("2d")!.putImageData(this.image, 0, 0);
     ctx.imageSmoothingEnabled = false;
     if (off) {
@@ -311,7 +402,7 @@ export class Engine {
     }
     ctx.drawImage(this.buffer, 0, 0, size, size);
     ctx.globalAlpha = 1;
-    if (this.tracers) this.particles.draw(ctx, scale, 1.2 * dpr);
+    if (this.tracers) this.particles.draw(ctx, scale, dpr);
 
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.fillStyle = "#000";
@@ -319,6 +410,17 @@ export class Engine {
     ctx.lineCap = "square";
     this.outline(ctx, this.marks.outline, dpr / scale);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+    if (this.pin) {
+      const x = (Math.floor(this.pin.x * g.N) + 0.5) * scale, y = (Math.floor(this.pin.y * g.N) + 0.5) * scale;
+      const d = Math.max(6 * dpr, scale), diamond = new Path2D();
+      diamond.moveTo(x - d, y);
+      diamond.lineTo(x, y - d);
+      diamond.lineTo(x + d, y);
+      diamond.lineTo(x, y + d);
+      diamond.closePath();
+      this.outline(ctx, diamond, dpr);
+    }
 
     if (this.hover) {
       const { x, y } = this.hover, here = this.hover.panel === panel, shape = new Path2D();
@@ -359,6 +461,7 @@ export class Engine {
       T: g.T[i],
       speed: Math.hypot(vx, vy),
       angle: ((Math.atan2(-vy, vx) * 180) / Math.PI + 360) % 360,
+      wall: g.fric[i] >= g.wall,
       friction: g.par.fricOn ? g.fric[i] * g.par.fricRate : 0,
       heat: g.par.heatOn ? g.heat[i] * g.par.heatRate : 0,
       type: g.type[i],

@@ -1,21 +1,17 @@
-import { ReactNode, useEffect, useReducer, useRef, useState } from "react";
-import { Engine } from "./sim/engine";
+import { useEffect, useRef, useState } from "react";
+import { Button, Check, fmt, Group, Num, Slider, useEngine } from "./controls";
+import { Insights } from "./panels";
+import { Engine, SPEEDS } from "./sim/engine";
 import { SINK, SOURCE } from "./sim/gas";
 import { SceneId, SCENES } from "./sim/scenes";
 import { legend, Mode, MODES } from "./sim/view";
 import { cn } from "./utils/cn";
 
-/** Re-render on an engine event. The solver itself never goes through React. */
-function useEngine(engine: Engine, event: "hud" | "change") {
-  const [, refresh] = useReducer((x: number) => x + 1, 0);
-  useEffect(() => engine.on(event, refresh), [engine, event]);
-}
-
 export default function App() {
   const [engine] = useState(() => new Engine());
   useEngine(engine, "change");
   useEffect(() => engine.start(), [engine]);
-  const { scene, paused, tracers } = engine, N = engine.gas.N;
+  const { scene, paused, speed, tracers } = engine, N = engine.gas.N;
 
   return (
     <main className="mx-auto flex min-h-dvh flex-col gap-4 px-4 py-3 sm:px-6">
@@ -29,7 +25,7 @@ export default function App() {
           ))}
         </Group>
         <Group label="Grid">
-          {[64, 256].map((n) => (
+          {[64, 128, 256].map((n) => (
             <Button key={n} active={N === n} onClick={() => engine.load(scene, n)}>
               {n} × {n}
             </Button>
@@ -40,7 +36,15 @@ export default function App() {
           <Button disabled={!paused} onClick={() => engine.tick()}>Step</Button>
           <Button onClick={() => engine.load(scene, N)}>Restart</Button>
         </Group>
+        <Group label="Speed">
+          {SPEEDS.map((v) => (
+            <Button key={v} active={speed === v} onClick={() => engine.setSpeed(v)}>
+              ×{v}
+            </Button>
+          ))}
+        </Group>
         <Check label="Flow tracers" checked={tracers} onChange={(on) => engine.setTracers(on)} />
+        {tracers && <span className="-ml-3 text-xs text-muted">bright: from a source</span>}
       </header>
 
       <div className="views mx-auto grid w-full gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3">
@@ -48,6 +52,8 @@ export default function App() {
         <View engine={engine} initial="temperature" />
         <View engine={engine} initial="speed" />
       </div>
+
+      <Insights engine={engine} />
 
       <Status engine={engine} />
     </main>
@@ -80,7 +86,7 @@ function View({ engine, initial }: { engine: Engine; initial: Mode }) {
 
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={MODES[mode].label}>
-      <div className="flex h-8 items-center justify-between gap-4">
+      <div className="flex h-9 items-center justify-between gap-4">
         <select
           aria-label="Field shown"
           className="picker -ml-1 min-w-0 cursor-pointer truncate rounded px-1 text-[15px] font-medium"
@@ -96,7 +102,7 @@ function View({ engine, initial }: { engine: Engine; initial: Mode }) {
         <Legend engine={engine} mode={mode} />
       </div>
       <canvas ref={canvas} className="block aspect-square w-full cursor-crosshair touch-none select-none bg-black" />
-      <div className="flex min-h-32 flex-col gap-2.5 pt-1">
+      <div className="flex flex-col gap-2.5 pt-1 sm:min-h-28">
         <p className="text-muted">
           {tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading."}
         </p>
@@ -128,10 +134,10 @@ function Tools({ engine, mode }: { engine: Engine; mode: Mode }) {
           value={par.depletion}
           max={1}
           step={0.01}
-          text={`${Math.round(par.depletion * 100)}% / s`}
+          text={`${+(par.depletion * 100).toFixed(2)}% / s`}
           onChange={(depletion) => engine.set({ depletion })}
         />
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Num label="Source" unit="kPa" min={0} value={par.srcP} onChange={(srcP) => engine.set({ srcP })} />
           <Num label="at" unit="K" min={50} value={par.srcT} onChange={(srcT) => engine.set({ srcT })} />
           <Button onClick={() => engine.clearCells()}>Remove all</Button>
@@ -168,18 +174,31 @@ function Tools({ engine, mode }: { engine: Engine; mode: Mode }) {
 
 function Legend({ engine, mode }: { engine: Engine; mode: Mode }) {
   useEngine(engine, "hud");
-  const { lo, hi } = engine.ranges[mode], turn = mode === "direction";
+  const { lo, hi } = engine.ranges[mode], { min, max } = engine.extents[mode];
+  const turn = mode === "direction", slack = (hi - lo) * 0.01;
+  const under = min < lo - slack, over = max > hi + slack;
   return (
-    <div className="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs tabular-nums text-muted">
-      <span className="w-10 text-right">{turn ? "0°" : fmt(lo)}</span>
+    <div className="grid min-w-0 flex-1 grid-cols-[2.5rem_minmax(3rem,9rem)_auto] items-center justify-end gap-x-2 text-xs tabular-nums text-muted">
+      <span className="text-right">{turn ? "0°" : fmt(lo)}</span>
       <span
-        className="flex h-3 min-w-12 max-w-36 flex-1 items-center justify-between text-[10px] leading-none text-black"
+        className="flex h-3 items-center justify-between text-[10px] leading-none text-black"
         style={{ backgroundImage: legend(mode) }}
         aria-hidden
       >
         {turn && ["→", "↑", "←", "↓", "→"].map((a, i) => <span key={i}>{a}</span>)}
       </span>
       <span className="min-w-16 whitespace-nowrap">{turn ? "360°" : `${fmt(hi)} ${MODES[mode].unit}`}</span>
+      {!turn && min <= max && (
+        <span
+          className="col-start-2 flex justify-between gap-1 whitespace-nowrap text-[11px] leading-4"
+          title="Lowest and highest value actually on screen. Bright with an arrow: beyond the colour scale."
+        >
+          {/* The slowest gas is always near zero, so speed shows the peak only. */}
+          {mode === "speed" ? <span /> : <span className={cn(under && "text-ink")}>{under && "‹"}{fmt(min)}</span>}
+          <span className="opacity-60">actual</span>
+          <span className={cn(over && "text-ink")}>{fmt(max)}{over && "›"}</span>
+        </span>
+      )}
     </div>
   );
 }
@@ -188,7 +207,7 @@ function Status({ engine }: { engine: Engine }) {
   useEngine(engine, "hud");
   const g = engine.gas, c = engine.probe();
   const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
-  const kind = c?.type === SOURCE ? ", source" : c?.type === SINK ? ", sink" : "";
+  const kind = (c?.wall ? ", wall" : "") + (c?.type === SOURCE ? ", source" : c?.type === SINK ? ", sink" : "");
   return (
     <footer className="flex flex-col gap-1 text-xs tabular-nums text-muted">
       <p>
@@ -198,115 +217,9 @@ function Status({ engine }: { engine: Engine }) {
           : "Point at a view to read a cell."}
       </p>
       <p>
-        {`${g.time.toFixed(1)} s, ${g.mass.toFixed(1)} mol in the box ` +
-          `(${g.massIn.toFixed(1)} added, ${g.massOut.toFixed(1)} removed, balance error ${error.toExponential(0)}), ` +
-          `${engine.tickMs.toFixed(1)} ms per tick in ${g.sub} substeps, ${engine.fps.toFixed(0)} fps, ` +
-          `${engine.paused ? "paused" : `${engine.rate.toFixed(2)}× real time`}`}
+        {`${g.time.toFixed(1)} s simulated, ${g.mass.toFixed(1)} mol in the box ` +
+          `(${g.massIn.toFixed(1)} added, ${g.massOut.toFixed(1)} removed, balance error ${error.toExponential(0)})`}
       </p>
     </footer>
-  );
-}
-
-// ---- small controls ----
-
-function fmt(v: number) {
-  const a = Math.abs(v), s = a >= 1e6 ? v.toExponential(2) : v.toFixed(a >= 99.95 ? 0 : a >= 9.995 ? 1 : 2);
-  return Number(s) === 0 ? "0" : s.replace("-", "−");
-}
-
-function Group({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={label} className="flex gap-1">
-      {children}
-    </div>
-  );
-}
-
-function Button({ active, disabled, onClick, children }: {
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        "h-7 cursor-pointer whitespace-nowrap rounded px-2.5 pointer-coarse:h-10 pointer-coarse:px-4",
-        "disabled:cursor-default disabled:opacity-40",
-        active ? "bg-ink text-page" : "bg-raised enabled:hover:bg-raised-hover",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function Check({ label, checked, onChange }: { label: string; checked: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <label className="flex h-7 cursor-pointer items-center gap-2 pointer-coarse:h-10">
-      <input type="checkbox" className="size-4" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-      {label}
-    </label>
-  );
-}
-
-function Slider({ label, value, max, step, text, onChange }: {
-  label: string;
-  value: number;
-  max: number;
-  step: number;
-  text: string;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <label className="flex h-7 items-center gap-3 pointer-coarse:h-10">
-      <span>{label}</span>
-      <input
-        type="range"
-        className="min-w-0 flex-1 cursor-pointer"
-        min={0}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(e.target.valueAsNumber)}
-      />
-      <span className="w-16 text-right tabular-nums">{text}</span>
-    </label>
-  );
-}
-
-/** Free numeric entry without an upper limit. Invalid text is ignored and reset on blur. */
-function Num({ label, unit, min, value, onChange }: {
-  label: string;
-  unit: string;
-  min: number;
-  value: number;
-  onChange: (v: number) => void;
-}) {
-  const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  return (
-    <label className="flex items-center gap-2">
-      {label}
-      <input
-        type="number"
-        inputMode="decimal"
-        min={min}
-        step="any"
-        className="h-7 w-20 rounded bg-raised px-2 tabular-nums pointer-coarse:h-10"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = e.target.valueAsNumber;
-          if (Number.isFinite(v) && v >= min) onChange(v);
-        }}
-        onBlur={() => setText(String(value))}
-      />
-      <span className="text-muted">{unit}</span>
-    </label>
   );
 }

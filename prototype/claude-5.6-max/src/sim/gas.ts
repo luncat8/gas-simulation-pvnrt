@@ -20,11 +20,15 @@ export const T_MIN = 50; // K. Cooling stops here: a real gas would liquefy and 
 export const SOURCE = 1;
 export const SINK = 2;
 export const BRUSH = 5; // brush radius, cells
+export const WALL = 2000; // 1/s of friction, times the rate: a cell this rough is a solid wall
+// The friction brush may not paint stronger acceleration than this. It is as strong as the map's
+// peak (next to walls, thousands), and the time step cannot follow an acceleration like that.
+export const MIN_FRICTION = -30; // 1/s
 
 const CFL = 0.55; // max cells a sound wave may cross per substep, unstable from about 0.6
 const MAX_SUB = 16; // beyond this the simulation slows down instead of going unstable
 const EMPTY = 1e-12; // mol, treated as vacuum
-const OCCUPIED = 1e-5; // mol, cells thinner than this do not affect the displayed range
+export const OCCUPIED = 1e-5; // mol, cells thinner than this do not affect the displayed range
 const ISO = 1 / 12; // side-row weight that makes the pressure gradient direction-neutral (9-point)
 const DRAG = 0.5; // 1/s, background drag so sloshing in a closed box dies out
 const VISCOSITY = 0.5; // cells^2/s
@@ -54,6 +58,8 @@ export class Gas {
   readonly fric: Float32Array; // friction map, 1/s, negative accelerates
   readonly heat: Float32Array; // heater/cooler map, K/s
   readonly type: Uint8Array; // 0 | SOURCE | SINK
+  readonly drained: Float32Array; // mol each sink cell has swallowed; whoever reads it zeroes it
+  readonly drainedU: Float32Array; // and the heat that came with it, so drainedU/drained is its temperature
   par: Params;
 
   // Statistics of the last substep. Pressure skips pinned cells, the others skip vacuum.
@@ -63,6 +69,7 @@ export class Gas {
   pDev = 0; // standard deviation
   tMin = T0;
   tMax = T0;
+  tMean = T0; // of the gas outside sources and sinks, by mass
   sMax = 0;
   // Bookkeeping
   mass = 0;
@@ -104,6 +111,8 @@ export class Gas {
     this.fric = f();
     this.heat = f();
     this.type = new Uint8Array(this.W * this.W);
+    this.drained = f();
+    this.drainedU = f();
     this.reset();
   }
 
@@ -113,13 +122,19 @@ export class Gas {
     this.T.fill(T);
     this.U.fill(P / R);
     this.p.fill(P);
-    for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.heat]) a.fill(0);
+    for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.heat, this.drained, this.drainedU]) a.fill(0);
     this.type.fill(0);
     this.pMin = this.pMax = this.pMean = P;
     this.pDev = 0;
-    this.tMin = this.tMax = this.hottest = T;
+    this.tMin = this.tMax = this.tMean = this.hottest = T;
     this.sMax = this.massIn = this.massOut = this.time = 0;
     this.mass = this.mass0 = this.n[0] * this.N * this.N;
+  }
+
+  /** Value on the friction map from which a cell is a solid wall, at the current settings. */
+  get wall() {
+    const { fricOn, fricRate } = this.par;
+    return fricOn && fricRate > 0 ? WALL / fricRate : Infinity;
   }
 
   /** Advance one tick. Allocates nothing. */
@@ -180,14 +195,15 @@ export class Gas {
   }
 
   // Pass 3: apply fluxes, depletion, heaters, sources and sinks. T = U/n is the mass-weighted mix.
+  // Walls take part in all of it but are left out of the statistics.
   private cells() {
-    const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, heat, type, par, dt } = this;
+    const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, fric, heat, type, drained, drainedU, par, dt, wall } = this;
     const keep = Math.exp(-par.depletion * dt);
     const q = par.heatOn ? par.heatRate * dt : 0;
     const srcU = par.srcP / R, damp = BULK / dt;
     const srcN = Math.fround(srcU / par.srcT); // as stored, or the mass balance would slowly drift
     let pLo = Infinity, pHi = 0, tLo = Infinity, tHi = 0, hot = 0, s2 = 0, mass = 0, add = 0, lost = 0;
-    let free = 0, sumP = 0, sumP2 = 0;
+    let free = 0, sumN = 0, sumP = 0, sumP2 = 0;
     for (let y = 1; y <= N; y++)
       for (let i = y * W + 1, e = i + N; i < e; i++) {
         let m = n[i] - ((fx[i] - fx[i - 1]) + (fy[i] - fy[i - W]));
@@ -202,18 +218,23 @@ export class Gas {
           if (h < m * T_MIN) h = m * T_MIN;
           if (m < EMPTY) m = h = 0;
           stress = m * damp * ((ur - ul) + (vb - vt));
-          const P = R * h;
-          if (P < pLo) pLo = P;
-          if (P > pHi) pHi = P;
-          sumP += P;
-          sumP2 += P * P;
-          free++;
+          if (fric[i] < wall) {
+            const P = R * h;
+            if (P < pLo) pLo = P;
+            if (P > pHi) pHi = P;
+            sumN += m;
+            sumP += P;
+            sumP2 += P * P;
+            free++;
+          }
         } else if (k === SOURCE) {
           add += srcN - m;
           m = srcN;
           h = srcU;
         } else {
           lost += m;
+          drained[i] += m;
+          drainedU[i] += h;
           m = h = 0;
         }
         const t = m > 0 ? h / m : 0;
@@ -223,7 +244,7 @@ export class Gas {
         p[i] = R * h - stress;
         mass += m;
         if (t > hot) hot = t;
-        if (m > OCCUPIED) {
+        if (m > OCCUPIED && fric[i] < wall) {
           if (t < tLo) tLo = t;
           if (t > tHi) tHi = t;
           const a = ur + ul, b = vb + vt, w = a * a + b * b;
@@ -238,6 +259,7 @@ export class Gas {
       this.pMax = pHi;
       this.pMean = sumP / free;
       this.pDev = Math.sqrt(Math.max(0, sumP2 / free - this.pMean * this.pMean));
+      if (sumN > 0) this.tMean = sumP / (R * sumN);
     }
     if (tHi >= tLo) {
       this.tMin = tLo;
@@ -253,13 +275,18 @@ export class Gas {
   // Pass 4, once per axis: a = velocity along the axis (index step s), c = velocity across it (step t).
   // Everything that opposes motion goes into the denominator, so no friction or speed can make it blow
   // up. Viscosity is isotropic instead of upwind per axis: that is what keeps round jets round.
+  // Faces of a wall never move, so nothing gets through it.
   private velocity(a: Float32Array, c: Float32Array, next: Float32Array, s: number, t: number) {
-    const { N, W, n, p, fric, par, dt } = this;
+    const { N, W, n, p, fric, par, dt, wall } = this;
     const kf = par.fricOn ? 0.5 * par.fricRate : 0;
     const mid = 1 - 2 * ISO, half = 0.5 * dt, ib = 1 / (BOOST * BOOST);
     for (let y = 1; y <= N; y++)
       for (let i = y * W + 1, e = i + N; i < e; i++) {
         const j = i + s;
+        if (fric[i] >= wall || fric[j] >= wall) {
+          next[i] = 0;
+          continue;
+        }
         const a0 = a[i], am = a[i - s], ap = a[j], tm = a[i - t], tp = a[i + t];
         const c0 = c[i], c1 = c[j], c2 = c[i - t], c3 = c[j - t];
         const cr = 0.25 * ((c0 + c1) + (c2 + c3)), v2 = a0 * a0 + cr * cr;
@@ -318,10 +345,10 @@ export class Gas {
     });
   }
 
-  /** Add to a map under the brush. */
-  mapBrush(map: Float32Array, x: number, y: number, amount: number) {
+  /** Add to a map under the brush, without pushing values below `floor`. */
+  mapBrush(map: Float32Array, x: number, y: number, amount: number, floor = -Infinity) {
     this.brush(x, y, (i, w) => {
-      map[i] += amount * w;
+      map[i] = Math.max(Math.min(map[i], floor), map[i] + amount * w);
     });
   }
 

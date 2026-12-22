@@ -33,9 +33,9 @@ body {
   background: var(--color-raised);
 }
 
-/* Three views side by side must also fit the window height, tools included. */
+/* Three views side by side must also fit the window height, tools and graphs included. */
 @media (min-width: 64rem) {
   .views {
-    max-width: max(60rem, calc((100dvh - 17.5rem) * 3 + 3rem));
+    max-width: max(60rem, calc((100dvh - 31rem) * 3 + 3rem));
   }
 }
