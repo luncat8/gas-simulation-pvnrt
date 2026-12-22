@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>Gas simulation</title>
+		<link rel="stylesheet" href="style.css" />
+	</head>
+	<body>
+		<main class="app">
+			<header class="header">
+				<h1>Gas simulation</h1>
+				<div role="group" aria-label="Scene" class="group" id="scene-group"></div>
+				<div role="group" aria-label="Grid" class="group" id="grid-group"></div>
+				<div role="group" aria-label="Playback" class="group">
+					<button type="button" class="btn" id="run-pause">Pause</button>
+					<button type="button" class="btn" id="run-step" disabled>Step</button>
+					<button type="button" class="btn" id="run-restart">Restart</button>
+				</div>
+				<div role="group" aria-label="Speed" class="group" id="speed-group"></div>
+				<span title="Off: gas has no inertia. It seeps down the pressure gradient, slower and without waves">
+					<label class="check">
+						<input type="checkbox" id="opt-momentum" checked />
+						Momentum
+					</label>
+				</span>
+				<label class="check">
+					<input type="checkbox" id="opt-tracers" />
+					Flow tracers
+				</label>
+				<span class="tracer-hint" id="tracer-hint" hidden>bright: from a source</span>
+			</header>
+
+			<div class="views" id="views-container"></div>
+
+			<div class="insights">
+				<section class="card card-wide" id="card-history" aria-label="History">
+					<div class="card-head">
+						<h2>Over time</h2>
+						<div role="group" aria-label="Quantity" class="group">
+							<button type="button" class="btn" id="metric-p" aria-pressed="true">Pressure</button>
+							<button type="button" class="btn" id="metric-t" aria-pressed="false">Temperature</button>
+						</div>
+					</div>
+					<canvas class="chart-canvas" id="history-canvas" role="img" aria-label="Pressure since the start"></canvas>
+					<div class="legend-row">
+						<span class="legend-item" id="hist-route-0" hidden><span class="swatch" style="border-color:#6ee7a0"></span><span class="legend-name"></span></span>
+						<span class="legend-item" id="hist-route-1" hidden><span class="swatch" style="border-color:#f6a45a"></span><span class="legend-name"></span></span>
+						<span class="legend-item" id="hist-mean" title="Gas outside sources and sinks"><span class="swatch" style="border-color:#e6e7ea"></span><span id="hist-mean-text"></span></span>
+						<span class="legend-item" id="hist-band"><span class="swatch swatch-band"></span>min to max</span>
+						<span class="legend-item" id="hist-pin" hidden><span class="swatch swatch-dashed" style="border-color:#8ab4ff"></span><span id="hist-pin-text"></span></span>
+						<span class="push-right">
+							<button type="button" class="btn" id="btn-pin" aria-pressed="false" title="Choose a cell to trace, or press it again to remove it. Shift+click on a view does the same.">Pin a cell</button>
+						</span>
+					</div>
+				</section>
+
+				<section class="card" id="card-routes" aria-label="Routes" hidden>
+					<div class="card-head">
+						<h2 id="routes-title">Along the routes: pressure</h2>
+					</div>
+					<canvas class="chart-canvas" id="routes-canvas" role="img" aria-label="Values from source to sink"></canvas>
+					<table class="routes-table">
+						<thead>
+							<tr>
+								<th>route</th>
+								<th>cells</th>
+								<th id="routes-col-mean">mean kPa</th>
+								<th title="Gas arriving at the sink, and its temperature">reaches the sink</th>
+							</tr>
+						</thead>
+						<tbody id="routes-body"></tbody>
+					</table>
+				</section>
+
+				<section class="card" id="card-perf" aria-label="Performance">
+					<div class="card-head">
+						<h2>Performance</h2>
+						<span class="text-xs muted" id="perf-fps"></span>
+					</div>
+					<canvas class="chart-canvas" id="perf-canvas" role="img" aria-label="Time spent per frame"></canvas>
+					<dl class="perf-dl">
+						<dt>Speed</dt>
+						<dd id="perf-speed-line" title="Simulated seconds per real second">
+							<span id="perf-rate">—</span>
+							<span class="muted" id="perf-reach" title="How fast the solver could go with nothing else to do"></span>
+						</dd>
+						<dt>Per frame</dt>
+						<dd class="perf-row ink">
+							<span class="legend-item nowrap"><span class="swatch" style="border-color:#8ab4ff"></span><span id="perf-solver">—</span></span>
+							<span class="legend-item nowrap"><span class="swatch" style="border-color:#c58af9"></span><span id="perf-draw">—</span></span>
+						</dd>
+						<dt>Per step</dt>
+						<dd class="perf-step ink" title="One step is 1/60 s of simulated time, split into substeps">
+							<span class="nowrap" id="perf-step">—</span>
+							<span class="nowrap" id="perf-updates"></span>
+						</dd>
+					</dl>
+				</section>
+			</div>
+
+			<footer class="status">
+				<p id="status-probe">Point at a view to read a cell.</p>
+				<p id="status-mass"></p>
+			</footer>
+		</main>
+
+		<template id="view-template">
+			<section class="view">
+				<div class="view-head">
+					<select aria-label="Field shown" class="picker"></select>
+					<div class="legend">
+						<span class="legend-lo"></span>
+						<span class="legend-bar" aria-hidden="true"></span>
+						<span class="legend-hi"></span>
+						<span class="legend-actual" title="Lowest and highest value actually on screen. Bright with an arrow: beyond the colour scale.">
+							<span class="legend-min"></span>
+							<span class="legend-actual-mid">actual</span>
+							<span class="legend-max"></span>
+						</span>
+					</div>
+				</div>
+				<canvas class="view-canvas"></canvas>
+				<div class="view-footer">
+					<p class="view-hint muted"></p>
+					<div class="touch-swap" hidden>
+						<div role="group" aria-label="Touch draws" class="group">
+							<button type="button" class="btn swap-0" aria-pressed="true"></button>
+							<button type="button" class="btn swap-1" aria-pressed="false"></button>
+						</div>
+					</div>
+					<div class="tools-pressure" hidden>
+						<label class="slider">
+							<span>Depletion</span>
+							<input type="range" class="tool-depletion" min="0" max="1" step="0.01" />
+							<span class="slider-text tool-depletion-text"></span>
+						</label>
+						<div class="tools-row" style="margin-top:0.625rem">
+							<label class="num-label">Source<input type="number" inputmode="decimal" min="0" step="any" class="num-input tool-srcp" /><span class="muted">kPa</span></label>
+							<label class="num-label">at<input type="number" inputmode="decimal" min="50" step="any" class="num-input tool-srct" /><span class="muted">K</span></label>
+							<button type="button" class="btn tool-clear">Remove all</button>
+						</div>
+					</div>
+					<div class="tools-map" hidden>
+						<label class="slider">
+							<span>Rate</span>
+							<input type="range" class="tool-rate" min="0" max="3" step="0.05" />
+							<span class="slider-text tool-rate-text"></span>
+						</label>
+						<div class="tools-row tools-row-wide" style="margin-top:0.625rem">
+							<label class="check"><input type="checkbox" class="tool-enabled" />Enabled</label>
+							<div role="group" aria-label="Replace map" class="group">
+								<button type="button" class="btn tool-noise">Noise</button>
+								<button type="button" class="btn tool-flat">Flat</button>
+							</div>
+						</div>
+					</div>
+				</div>
+			</section>
+		</template>
+
+		<script src="gas.js"></script>
+		<script src="scenes.js"></script>
+		<script src="particles.js"></script>
+		<script src="view.js"></script>
+		<script src="history.js"></script>
+		<script src="perf.js"></script>
+		<script src="routes.js"></script>
+		<script src="chart.js"></script>
+		<script src="run.js"></script>
+		<script src="pointer.js"></script>
+		<script src="canvas.js"></script>
+		<script src="loop.js"></script>
+		<script src="controls.js"></script>
+		<script src="panels.js"></script>
+		<script src="insights.js"></script>
+		<script src="header.js"></script>
+		<script src="status.js"></script>
+		<script src="main.js"></script>
+	</body>
+</html>

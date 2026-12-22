@@ -10,8 +10,16 @@ const ROOT = path.join(__dirname, "..");
 
 // Definition order. Only files that touch no DOM while loading.
 const TARGETS = {
-	c56om: { dir: "prototype/c56om/src/sim", files: ["gas.ts", "scenes.ts", "particles.ts", "view.ts"] },
-	root: { dir: ".", files: ["gas.js", "scenes.js", "particles.js", "view.js"] },
+	c56om: {
+		dir: "prototype/c56om/src/sim",
+		files: ["gas.ts", "scenes.ts", "particles.ts", "view.ts", "history.ts", "perf.ts", "routes.ts"],
+		exports: "({ Gas, R, TICK, P0, T0, T_MIN, SOURCE, SINK, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, HEAT_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range, ColorRange: Range, paintField, markers, History, RunHistory: History, Clock, PerfMeter, RouteMeter })",
+	},
+	root: {
+		dir: ".",
+		files: ["gas.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
+		exports: "({ Gas, R, TICK, P0, T0, T_MIN, SOURCE, SINK, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, HEAT_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
+	},
 };
 
 // In a child process: the built-in transpiler is WASM, and once it has run in a process, everything
@@ -31,12 +39,12 @@ function source(file) {
 // One global scope, as classic script tags share it. Not vm.createContext: its global lookups are
 // intercepted, which would slow every Math call down. So a process can hold only one target.
 function load(name) {
-	const { dir, files } = TARGETS[name];
+	const { dir, files, exports } = TARGETS[name];
 	for (const file of files) {
 		const full = path.join(ROOT, dir, file);
 		vm.runInThisContext(source(full), { filename: full });
 	}
-	return vm.runInThisContext("({ Gas, SOURCE, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField })");
+	return vm.runInThisContext(exports);
 }
 
 module.exports = { load, TARGETS };

@@ -1,0 +1,188 @@
+// owns: current simulation run, settings, pin, tick, readings, colour ranges, events
+// edit for: run state, history recording, range updates, event names
+
+const SPEEDS = [1, 2, 4];
+const HISTORY = { mean: 0, min: 1, max: 2, pin: 3, route: 4, per: 6 };
+
+class Run {
+	scene = "noise";
+	paused = false;
+	speed = 1;
+	tracers = false;
+	pin = null;
+	pinning = false;
+	routes = [];
+	fricPeak = 0;
+	heatPeak = 0;
+	stepMs = 0;
+	seed = 100;
+	loaded = null;
+	marks = null;
+	listeners = { load: new Set(), change: new Set(), hud: new Set() };
+
+	constructor() {
+		this.gas = new Gas(64, { ...DEFAULTS });
+		this.history = new RunHistory(2 * HISTORY.per);
+		this.particles = new Particles();
+		this.clock = new Clock();
+		this.sample = new Float32Array(2 * HISTORY.per);
+		this.ranges = {
+			pressure: new ColorRange(),
+			temperature: new ColorRange(),
+			speed: new ColorRange(),
+			direction: new ColorRange(),
+			friction: new ColorRange(),
+			heat: new ColorRange(),
+		};
+		this.load("noise", 64);
+	}
+
+	on(event, fn) {
+		this.listeners[event].add(fn);
+		return () => void this.listeners[event].delete(fn);
+	}
+
+	emit(event) {
+		for (const fn of this.listeners[event]) fn();
+	}
+
+	/** (Re)build a scene. The pinned cell stays unless the scene changes. */
+	load(scene, N) {
+		if (this.gas.N !== N) this.gas = new Gas(N, this.gas.par);
+		this.scene = scene;
+		this.pinning = false;
+		const setup = loadScene(this.gas, scene);
+		if (this.loaded !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
+		this.loaded = scene;
+		this.routes = (setup.routes ?? []).map((r) => new RouteMeter(r));
+		this.clock.reset();
+		this.particles.reset();
+		this.remark();
+		this.measureMaps();
+		this.updateRanges(Infinity);
+		this.history.clear();
+		this.record();
+		this.emit("load");
+		this.emit("change");
+	}
+
+	set(patch) {
+		Object.assign(this.gas.par, patch);
+		this.emit("change");
+	}
+
+	setPaused(paused) {
+		this.paused = paused;
+		this.clock.reset();
+		this.emit("change");
+	}
+
+	setSpeed(speed) {
+		this.speed = speed;
+		this.clock.reset();
+		this.emit("change");
+	}
+
+	setTracers(on) {
+		this.tracers = on;
+		this.particles.reset();
+		this.emit("change");
+	}
+
+	setMap(name, kind) {
+		const map = this.gas[name], { amp, bias } = name === "fric" ? FRICTION_NOISE : HEAT_NOISE;
+		if (kind === "flat") map.fill(0);
+		else noise(map, this.gas.N, this.seed++, amp, bias);
+		this.measureMaps();
+	}
+
+	clearCells() {
+		this.gas.type.fill(0);
+		this.remark();
+	}
+
+	setPinning(on) {
+		this.pinning = on;
+		this.emit("change");
+	}
+
+	/** Pin the cell at x, y (cell units), or unpin it if it is pinned already. */
+	togglePin(x, y) {
+		const N = this.gas.N, cx = Math.floor(x), cy = Math.floor(y);
+		const same = this.pin && Math.floor(this.pin.x * N) === cx && Math.floor(this.pin.y * N) === cy;
+		this.pin = same ? null : { x: (cx + 0.5) / N, y: (cy + 0.5) / N };
+		this.pinning = false;
+		this.history.erase(HISTORY.pin);
+		this.history.erase(HISTORY.per + HISTORY.pin);
+		this.emit("change");
+	}
+
+	/** Array index of the pinned cell. */
+	pinCell() {
+		if (!this.pin) return null;
+		const { N, W } = this.gas;
+		const x = Math.min(N - 1, Math.floor(this.pin.x * N)), y = Math.min(N - 1, Math.floor(this.pin.y * N));
+		return (y + 1) * W + x + 1;
+	}
+
+	/** One solver tick. Also what the Step button does while paused. */
+	tick() {
+		const g = this.gas, before = g.time, start = performance.now();
+		g.step();
+		this.stepMs += performance.now() - start;
+		const dt = g.time - before;
+		if (this.tracers) this.particles.step(g, dt, this.marks.sources);
+		for (let k = 0; k < this.routes.length; k++) this.routes[k].sample(g, dt);
+		this.record();
+	}
+
+	/** One history sample of the current state. */
+	record() {
+		const g = this.gas, s = this.sample, T = HISTORY.per, pin = this.pinCell();
+		s.fill(NaN);
+		s[HISTORY.mean] = g.pMean;
+		s[HISTORY.min] = g.pMin;
+		s[HISTORY.max] = g.pMax;
+		s[T + HISTORY.mean] = g.tMean;
+		s[T + HISTORY.min] = g.tMin;
+		s[T + HISTORY.max] = g.tMax;
+		if (pin !== null) {
+			s[HISTORY.pin] = R * g.U[pin];
+			if (g.n[pin] > 0) s[T + HISTORY.pin] = g.T[pin];
+		}
+		for (let k = 0; k < this.routes.length; k++) {
+			s[HISTORY.route + k] = this.routes[k].p;
+			s[T + HISTORY.route + k] = this.routes[k].t;
+		}
+		this.history.push(g.time, s);
+	}
+
+	remark() {
+		this.marks = markers(this.gas);
+	}
+
+	updateRanges(dt) {
+		const g = this.gas, r = this.ranges;
+		const spread = 3 * g.pDev;
+		r.pressure.follow(Math.max(g.pMin, g.pMean - spread), Math.min(g.pMax, g.pMean + spread), 0.04 * g.pMean + 0.01, dt);
+		r.temperature.follow(g.tMin, g.tMax, 20, dt);
+		r.speed.follow(0, g.sMax, 0.5, dt);
+		r.direction.follow(0, g.sMax, 0.5, dt);
+		const f = Math.max(0.1, this.fricPeak * g.par.fricRate), h = Math.max(1, this.heatPeak * g.par.heatRate);
+		r.friction.follow(-f, f, 0, dt);
+		r.heat.follow(-h, h, 0, dt);
+	}
+
+	measureMaps() {
+		let fp = 0, hp = 0;
+		const fric = this.gas.fric, heat = this.gas.heat;
+		for (let i = 0; i < fric.length; i++) {
+			const af = Math.abs(fric[i]);
+			if (af > fp) fp = af;
+			const ah = Math.abs(heat[i]);
+			if (ah > hp) hp = ah;
+		}
+		this.fricPeak = fp;
+		this.heatPeak = hp;
+	}
+}

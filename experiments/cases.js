@@ -8,7 +8,7 @@ const { load } = require("./load.js");
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
-const { Gas, SOURCE, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField } = load(process.argv[2]);
+const { Gas, SOURCE, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter } = load(process.argv[2]);
 
 // Ticks are fixed, not timed, so that every target passes through the same states.
 const GRIDS = [
@@ -83,6 +83,66 @@ function benchTracers() {
 	run(300);
 	report("tracers_hash", hash(tracers.x, tracers.y));
 	report("tracers_tick_ms", fastest(() => run(100)) / 100);
+	let least = Infinity;
+	for (let k = 0; k < 8; k++) {
+		gc();
+		const before = process.memoryUsage().heapUsed;
+		run(10);
+		least = Math.min(least, process.memoryUsage().heapUsed - before);
+	}
+	report("tracers_heap_numbers", Math.round(least / 10 / HEAP_NUMBER));
+}
+
+function benchBrush() {
+	const gas = scene("noise", 64, true);
+	gas.heatBrush(20, 20, 120);
+	gas.heatBrush(40, 40, -500);
+	gas.mapBrush(gas.fric, 30, 30, -100, MIN_FRICTION);
+	gas.mapBrush(gas.fric, 30, 30, 50, MIN_FRICTION);
+	gas.mapBrush(gas.heat, 15, 45, 25);
+	report("brush_hash", hash(gas.n, gas.U, gas.T, gas.fric, gas.heat));
+}
+
+function benchHistory() {
+	const h = new RunHistory(4), sample = new Float64Array(4);
+	for (let k = 0; k < 2000; k++) {
+		sample[0] = Math.sin(k * 0.1) * 100 + 200;
+		sample[1] = k % 7 === 0 ? NaN : k * 0.5;
+		sample[2] = Math.cos(k * 0.03) * 50;
+		sample[3] = (k % 13) * 3;
+		h.push(k / 60, sample);
+	}
+	const out = new Float64Array(h.length * h.channels * 3);
+	let o = 0;
+	for (let k = 0; k < h.length; k++)
+		for (let c = 0; c < h.channels; c++) {
+			out[o++] = h.min(c, k);
+			out[o++] = h.max(c, k);
+			out[o++] = h.mean(c, k);
+		}
+	report("history_hash", hash(out));
+}
+
+function benchRoutes() {
+	const gas = new Gas(64, { ...DEFAULTS });
+	const setup = loadScene(gas, "maze");
+	const meters = setup.routes.map((r) => new RouteMeter(r));
+	for (let k = 0; k < 300; k++) {
+		const before = gas.time;
+		gas.step();
+		const dt = gas.time - before;
+		for (const m of meters) m.sample(gas, dt);
+	}
+	const summary = new Float64Array(meters.length * 4);
+	const parts = [summary];
+	meters.forEach((m, k) => {
+		summary[k * 4] = m.p;
+		summary[k * 4 + 1] = m.t;
+		summary[k * 4 + 2] = m.rate;
+		summary[k * 4 + 3] = m.arrival;
+		parts.push(m.profile(gas, "p"), m.profile(gas, "t"));
+	});
+	report("routes_hash", hash(...parts));
 }
 
 function benchPaint() {
@@ -107,3 +167,6 @@ benchAllocation(true);
 benchAllocation(false);
 benchTracers();
 benchPaint();
+benchBrush();
+benchHistory();
+benchRoutes();

@@ -1,0 +1,50 @@
+// owns: footer probe readout and mass balance status line
+// edit for: status text format, probed cell values
+
+function probeCell() {
+	if (!pointer.hover) return null;
+	const g = run.gas, x = Math.floor(pointer.hover.x), y = Math.floor(pointer.hover.y);
+	if (x < 0 || y < 0 || x >= g.N || y >= g.N) return null;
+	const i = (y + 1) * g.W + x + 1, vx = 0.5 * (g.u[i] + g.u[i - 1]), vy = 0.5 * (g.v[i] + g.v[i - g.W]);
+	return {
+		x,
+		y,
+		P: R * g.U[i],
+		n: g.n[i],
+		T: g.T[i],
+		speed: Math.hypot(vx, vy),
+		angle: ((Math.atan2(-vy, vx) * 180) / Math.PI + 360) % 360,
+		wall: g.fric[i] >= g.wall,
+		friction: g.par.fricOn ? g.fric[i] * g.par.fricRate : 0,
+		heat: g.par.heatOn ? g.heat[i] * g.par.heatRate : 0,
+		type: g.type[i],
+	};
+}
+
+function setupStatus() {
+	const probeEl = $("status-probe");
+	const massEl = $("status-mass");
+
+	const update = () => {
+		const g = run.gas, c = probeCell();
+		const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
+		if (c) {
+			const kind = (c.wall ? ", wall" : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : "");
+			setText(
+				probeEl,
+				`Cell ${c.x}, ${c.y}${kind}: ${fmt(c.P)} kPa = ${c.n.toFixed(4)} mol × 8.314 × ${fmt(c.T)} K / 1 L, ` +
+				`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, heating ${fmt(c.heat)} K/s`,
+			);
+		} else {
+			setText(probeEl, "Point at a view to read a cell.");
+		}
+		setText(
+			massEl,
+			`${g.time.toFixed(1)} s simulated, ${g.mass.toFixed(1)} mol in the box ` +
+			`(${g.massIn.toFixed(1)} added, ${g.massOut.toFixed(1)} removed, balance error ${error.toExponential(0)})`,
+		);
+	};
+
+	update();
+	run.on("hud", update);
+}
