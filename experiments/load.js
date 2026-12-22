@@ -1,0 +1,42 @@
+// owns: loading an implementation of the simulation into this node process, by target name
+// edit for: a new target, files the experiments need
+
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+const { execFileSync } = require("child_process");
+
+const ROOT = path.join(__dirname, "..");
+
+// Definition order. Only files that touch no DOM while loading.
+const TARGETS = {
+	c56om: { dir: "prototype/c56om/src/sim", files: ["gas.ts", "scenes.ts", "particles.ts", "view.ts"] },
+	root: { dir: ".", files: ["gas.js", "scenes.js", "particles.js", "view.js"] },
+};
+
+// In a child process: the built-in transpiler is WASM, and once it has run in a process, everything
+// there is about 15% slower. Only typescript targets would pay that.
+const STRIP = `
+	const text = require("fs").readFileSync(process.argv[1], "utf8");
+	process.stdout.write(require("module").stripTypeScriptTypes(text, { mode: "transform" }));
+`;
+
+function source(file) {
+	if (!file.endsWith(".ts")) return fs.readFileSync(file, "utf8");
+	return execFileSync(process.execPath, ["--no-warnings", "-e", STRIP, file], { encoding: "utf8" })
+		.replace(/^import .*$/gm, "")
+		.replace(/^export /gm, "");
+}
+
+// One global scope, as classic script tags share it. Not vm.createContext: its global lookups are
+// intercepted, which would slow every Math call down. So a process can hold only one target.
+function load(name) {
+	const { dir, files } = TARGETS[name];
+	for (const file of files) {
+		const full = path.join(ROOT, dir, file);
+		vm.runInThisContext(source(full), { filename: full });
+	}
+	return vm.runInThisContext("({ Gas, SOURCE, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField })");
+}
+
+module.exports = { load, TARGETS };
