@@ -1,0 +1,189 @@
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Instrument+Serif:ital@0;1&display=swap");
+@import "tailwindcss";
+
+:root {
+  --bg: #0c0e0b;
+  --panel: #141814;
+  --panel-2: #1b211c;
+  --line: rgba(232, 236, 214, 0.12);
+  --line-strong: rgba(232, 236, 214, 0.22);
+  --text: #e7ecdf;
+  --muted: #8d978a;
+  --faint: #667064;
+  --accent: #dff25a;
+  --hot: #ff6a3a;
+  --sink: #ff4d78;
+  --cold: #79c7ff;
+  --serif: "Instrument Serif", "Iowan Old Style", Palatino, Georgia, serif;
+  --sans: "Instrument Sans", "Avenir Next", "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+}
+
+::selection {
+  background: rgba(223, 242, 90, 0.28);
+  color: #f7ffe0;
+}
+
+.font-display {
+  font-family: var(--serif);
+}
+
+.font-num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.stage {
+  position: relative;
+  aspect-ratio: 1;
+  background: #070807;
+  box-shadow:
+    inset 0 0 0 1px rgba(223, 242, 90, 0.16),
+    0 18px 40px rgba(0, 0, 0, 0.35);
+}
+
+.stage::before,
+.stage::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.stage::before {
+  top: 7px;
+  left: 7px;
+  border-top: 1px solid rgba(223, 242, 90, 0.75);
+  border-left: 1px solid rgba(223, 242, 90, 0.75);
+}
+
+.stage::after {
+  right: 7px;
+  bottom: 7px;
+  border-right: 1px solid rgba(223, 242, 90, 0.4);
+  border-bottom: 1px solid rgba(223, 242, 90, 0.4);
+}
+
+.stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.stage canvas.overlay {
+  touch-action: none;
+  cursor: crosshair;
+}
+
+input[type="range"] {
+  appearance: none;
+  height: 18px;
+  width: 100%;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"]:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  background: rgba(232, 236, 214, 0.28);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -5px;
+  background: var(--accent);
+  border: 0;
+}
+
+input[type="range"]::-moz-range-track {
+  height: 2px;
+  background: rgba(232, 236, 214, 0.28);
+  border: 0;
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 0;
+  background: var(--accent);
+}
+
+select.mode {
+  appearance: none;
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  background: #121612
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path fill='%23dff25a' d='M0 0h10L5 6z'/></svg>")
+    no-repeat right 8px center;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  padding: 7px 28px 7px 8px;
+}
+
+select.mode:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.legend {
+  height: 8px;
+  border: 1px solid rgba(232, 236, 214, 0.12);
+}
+
+.legend-pressure {
+  background: linear-gradient(90deg, #07080c, #163a82 28%, #0e7a8a 48%, #24a870, #c4ce48, #f09a40, #fff8ec);
+}
+.legend-temperature {
+  background: linear-gradient(90deg, #080a1c, #242078, #96285c, #dc4824, #f5a430, #fffaf0);
+}
+.legend-speed {
+  background: linear-gradient(90deg, #07080a, #0a2428, #0c6e68, #30ba82, #e6c44e, #fff8e6);
+}
+.legend-friction {
+  background: linear-gradient(90deg, #96ecff, #2e788c, #161a18 50%, #b0602a, #ff4e28);
+}
+.legend-heat {
+  background: linear-gradient(90deg, #78c6ff, #284e82, #181614 50%, #c44024, #ffd678);
+}
+.legend-direction {
+  background: linear-gradient(90deg, #ff2a2a, #ffe14a, #3dff7a, #3de0ff, #3d5bff, #e23dff, #ff2a2a);
+}
+
+.check-ok {
+  color: var(--accent);
+}
+.check-bad {
+  color: var(--hot);
+}

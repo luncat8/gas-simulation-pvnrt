@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+/* Neutral greys only: all colour on the page comes from the data. */
+@theme {
+  --color-page: #111214;
+  --color-raised: #24262b;
+  --color-raised-hover: #34373e;
+  --color-ink: #e6e7ea;
+  --color-muted: #9da1aa;
+}
+
+:root {
+  color-scheme: dark;
+  accent-color: var(--color-ink);
+}
+
+body {
+  background: var(--color-page);
+  color: var(--color-ink);
+  font: 13px/1.5 system-ui, sans-serif;
+}
+
+:focus-visible {
+  outline: 2px solid #8ab4ff;
+  outline-offset: 2px;
+}
+
+.picker {
+  field-sizing: content;
+}
+
+.picker option {
+  background: var(--color-raised);
+}
+
+/* Three views side by side must also fit the window height, tools included. */
+@media (min-width: 64rem) {
+  .views {
+    max-width: max(60rem, calc((100dvh - 17.5rem) * 3 + 3rem));
+  }
+}
