@@ -1,0 +1,19 @@
+# Findings and pitfalls
+
+## Measuring
+
+- `module.stripTypeScriptTypes` makes everything else in the same node process about 15% slower, even after one call. Transpile in a child process, or a js port looks 15% faster than it is.
+- Classic script scope is as fast as function or module scope for the solver (16.0 vs 16.0 ms per tick at 256).
+- The same code differs by up to 10% between runs a minute apart. Alternate the targets, use fresh processes and take the fastest round; that brings it below 5%.
+- `vm.createContext` intercepts global lookups. Use `vm.runInThisContext`.
+
+## Solver
+
+- Momentum off: `D * dt` per face is calm up to 0.27 and flickers from 0.28 (mean ripple 0.0004 to 0.018). Linear theory says 0.37; steep density fronts carry up to twice the gas. It shows in the first ticks at the pressure front, so a test that skips the start misses it.
+- A cap must average the same cells as the term it limits. A cap from the two cells at the face let single cells jump by 3 times their pressure.
+- Momentum off drifts by about 1.5e-9 of the heat per substep: float32 rounding of tiny fluxes. In float64 it is 1e-14, so it is not a leak.
+
+## Browser globals
+
+- In classic scripts `class Range`, `class History` and `const history` load without error and hide the browser's own. `const top` is an error.
+- The same name declared by two scripts stops the second one from loading.
