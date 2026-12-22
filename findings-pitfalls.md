@@ -5,6 +5,9 @@
 - `module.stripTypeScriptTypes` makes everything else in the same node process about 15% slower, even after one call. Transpile in a child process, or a js port looks 15% faster than it is.
 - Classic script scope is as fast as function or module scope for the solver (16.0 vs 16.0 ms per tick at 256).
 - The same code differs by up to 10% between runs a minute apart. Alternate the targets, use fresh processes and take the fastest round; that brings it below 5%.
+- `heapUsed` before and after a loop reads far too low once a garbage collection falls into the window: 170 instead of 5005 heap numbers per tick. Use a window of a few hundred kB, or `HeapProfiler` sampling with collected objects included.
+- `Math.hypot` boxes its arguments and result, 80 bytes per call. `Math.sqrt(x * x + y * y)` allocates nothing and made the tracers 11% faster.
+- The colour ranges ease in real time, also while paused. Compare pictures only after 30 s of pause and after the same number of ticks.
 - `vm.createContext` intercepts global lookups. Use `vm.runInThisContext`.
 
 ## Solver
