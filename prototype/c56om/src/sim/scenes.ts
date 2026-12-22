@@ -1,6 +1,7 @@
 import { Gas, Params, SINK, SOURCE } from "./gas";
 
 export const DEFAULTS: Params = {
+  momentum: true,
   depletion: 0.1,
   srcP: 1000,
   srcT: 300,
@@ -191,7 +192,7 @@ export type SceneId = keyof typeof SCENES;
 
 export function loadScene(g: Gas, id: SceneId): Setup {
   g.reset();
-  g.par = { ...DEFAULTS };
+  g.par = { ...DEFAULTS, momentum: g.par.momentum }; // a choice of solver, so scenes can be compared in it
   const setup = SCENES[id].build(g);
   Object.assign(g.par, setup.par);
   return setup;

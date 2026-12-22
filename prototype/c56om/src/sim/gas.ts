@@ -4,9 +4,10 @@
 //   face i | i+1   u[i]   face i | i+W   v[i]              velocities sit between cells, cells/s
 //
 // Pressure pushes the faces, faces carry gas. Friction acts on the face, so it throttles the flow
-// itself, and there is no odd/even decoupling that would make pressure flicker.
+// itself, and there is no odd/even decoupling that would make pressure flicker. With momentum off the
+// faces forget their speed and only seep down the pressure gradient; everything else is the same.
 //
-// GPU port: outflow, flux, cells and velocity are one compute pass each. A pass reads neighbours but
+// GPU port: outflow, flux, cells and velocity (or seep) are one compute pass each. A pass reads neighbours but
 // writes only index i, and never reads neighbours of a buffer it writes, so cell order cannot matter
 // (no sweep bias). The ghost rim is clamp-to-edge sampling. The min/max values at the end of cells()
 // are the only reductions; they pick the substep count and the colour range, so a sparse readback of
@@ -37,7 +38,15 @@ const BULK = 0.03; // damping of compression waves
 const CONDUCTION = 0.1; // heat diffusion, cells^2/s
 const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
 
+// Momentum off: the pressure gradient alone sets the velocity, as in gas seeping through a porous
+// bed. Pressure then spreads by diffusion, which an explicit step can only follow up to a limit.
+const OPEN = 5; // 1/s, resistance of a cell without friction. The friction map adds to it
+const SLOWDOWN = 15; // scales all resistance: too slow for the real gas, but affordable, and ratios stay
+const SPREAD = 0.15; // cells^2 of pressure diffusion per substep in open gas, sets the substep count
+const SPREAD_MAX = 0.22; // the same for any face (hot gas, negative friction), flickers from 0.28
+
 export interface Params {
+  momentum: boolean; // off: gas has no inertia, velocity follows the pressure gradient at once
   depletion: number; // 1/s, gas lost by every cell
   srcP: number; // kPa held by source cells
   srcT: number; // K of injected gas
@@ -139,17 +148,24 @@ export class Gas {
 
   /** Advance one tick. Allocates nothing. */
   step() {
-    // Stability depends on the speed of sound only, i.e. on temperature, never on pressure.
-    const c = Math.sqrt(R * Math.max(this.hottest, this.par.srcT));
-    const sub = Math.min(MAX_SUB, Math.ceil((c * TICK) / CFL));
-    this.dt = Math.min(TICK / sub, CFL / c);
+    // Stability depends on temperature only, never on pressure: c2 is the speed of sound squared.
+    const c2 = R * Math.max(this.hottest, this.par.srcT), { momentum } = this.par;
+    const longest = momentum ? CFL / Math.sqrt(c2) : (SPREAD * SLOWDOWN * OPEN) / c2;
+    const sub = Math.min(MAX_SUB, Math.ceil(TICK / longest));
+    // Without momentum the limit on each face takes over from here, so time need not slow down.
+    this.dt = momentum ? Math.min(TICK / sub, longest) : TICK / sub;
     for (let k = 0; k < sub; k++) {
       this.outflow();
       this.flux(this.u, this.fx, this.gx, 1);
       this.flux(this.v, this.fy, this.gy, this.W);
       this.cells();
-      this.velocity(this.u, this.v, this.u1, 1, this.W);
-      this.velocity(this.v, this.u, this.v1, this.W, 1);
+      if (momentum) {
+        this.velocity(this.u, this.v, this.u1, 1, this.W);
+        this.velocity(this.v, this.u, this.v1, this.W, 1);
+      } else {
+        this.seep(this.u1, 1, this.W);
+        this.seep(this.v1, this.W, 1);
+      }
       let t = this.u;
       this.u = this.u1;
       this.u1 = t;
@@ -200,7 +216,7 @@ export class Gas {
     const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, fric, heat, type, drained, drainedU, par, dt, wall } = this;
     const keep = Math.exp(-par.depletion * dt);
     const q = par.heatOn ? par.heatRate * dt : 0;
-    const srcU = par.srcP / R, damp = BULK / dt;
+    const srcU = par.srcP / R, damp = par.momentum ? BULK / dt : 0; // no inertia, no waves to damp
     const srcN = Math.fround(srcU / par.srcT); // as stored, or the mass balance would slowly drift
     let pLo = Infinity, pHi = 0, tLo = Infinity, tHi = 0, hot = 0, s2 = 0, mass = 0, add = 0, lost = 0;
     let free = 0, sumN = 0, sumP = 0, sumP2 = 0;
@@ -308,7 +324,35 @@ export class Gas {
         else if (v2 * ib < 1) gain -= k * a0 * (1 - v2 * ib); // acceleration field, fades out at BOOST
         next[i] = (a0 + dt * gain) / (1 + dt * loss);
       }
-    // Closed box: nothing passes the walls, gas slides along them.
+    this.close(next, s, t);
+  }
+
+  // Pass 4 without momentum: every face moves at the speed where push and resistance balance.
+  private seep(next: Float32Array, s: number, t: number) {
+    const { N, W, n, p, fric, par, dt, wall } = this;
+    const kf = par.fricOn ? 0.5 * par.fricRate : 0;
+    const mid = 1 - 2 * ISO, least = dt / SPREAD_MAX;
+    for (let y = 1; y <= N; y++)
+      for (let i = y * W + 1, e = i + N; i < e; i++) {
+        const j = i + s;
+        if (fric[i] >= wall || fric[j] >= wall) {
+          next[i] = 0;
+          continue;
+        }
+        const push = mid * (p[i] - p[j]) + ISO * ((p[i - t] - p[j - t]) + (p[i + t] - p[j + t]));
+        const inertia = mid * (n[i] + n[j]) + ISO * ((n[i - t] + n[j - t]) + (n[i + t] + n[j + t]));
+        const resist = 0.5 * SLOWDOWN * (OPEN + kf * (fric[i] + fric[j])) * inertia;
+        // P/n is the speed of sound squared, so this floor caps the diffusion per substep.
+        const total = mid * (p[i] + p[j]) + ISO * ((p[i - t] + p[j - t]) + (p[i + t] + p[j + t]));
+        const floor = 0.5 * least * total;
+        next[i] = push / ((resist > floor ? resist : floor) + EMPTY);
+      }
+    this.close(next, s, t);
+  }
+
+  // Closed box: nothing passes the edge, gas slides along it.
+  private close(next: Float32Array, s: number, t: number) {
+    const { N } = this;
     for (let k = 1; k <= N; k++) {
       next[N * s + k * t] = 0;
       next[k * s] = next[k * s + t];

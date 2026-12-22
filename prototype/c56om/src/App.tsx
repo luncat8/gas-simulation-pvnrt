@@ -43,6 +43,13 @@ export default function App() {
             </Button>
           ))}
         </Group>
+        <span title="Off: gas has no inertia. It seeps down the pressure gradient, slower and without waves">
+          <Check
+            label="Momentum"
+            checked={engine.gas.par.momentum}
+            onChange={(momentum) => engine.set({ momentum })}
+          />
+        </span>
         <Check label="Flow tracers" checked={tracers} onChange={(on) => engine.setTracers(on)} />
         {tracers && <span className="-ml-3 text-xs text-muted">bright: from a source</span>}
       </header>

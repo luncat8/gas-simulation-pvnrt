@@ -91,7 +91,7 @@ export class Engine {
 
   /** (Re)build a scene. The pinned cell stays unless the scene changes. */
   load(scene: SceneId, N: number) {
-    if (this.gas.N !== N) this.gas = new Gas(N, { ...DEFAULTS });
+    if (this.gas.N !== N) this.gas = new Gas(N, this.gas.par);
     if (this.buffer.width !== N || !this.image) {
       this.buffer.width = this.buffer.height = N;
       this.image = new ImageData(N, N);
