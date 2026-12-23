@@ -15,7 +15,7 @@ const TOOLS = {
 	ground: { hint: "Left drag: roof over a rectangle. Right drag: remove it.", actions: ["Roof", "Open"] },
 };
 
-const INITIAL_MODES = ["pressure", "temperature", "speed"];
+const INITIAL_MODES = ["pressure", "temperature", "speed"]; // of every scene that does not name its views
 const CONDUCT_RANGE = 1000;
 const conductPosition = (value) => 0.5 * CONDUCT_RANGE * (Math.log10(Math.max(0.1, Math.min(10, value))) + 1);
 const conductValue = (position) => 10 ** ((2 * position) / CONDUCT_RANGE - 1);
@@ -179,6 +179,15 @@ function setupPanels() {
 		run.on("change", updateTools);
 		run.on("hud", updateLegend);
 	}
+
+	// Only scenes that differ in their views change them: a choice of view survives everything else.
+	let shown = INITIAL_MODES;
+	run.on("load", () => {
+		const wanted = SCENES[run.scene].views ?? INITIAL_MODES;
+		if (wanted === shown) return;
+		shown = wanted;
+		panels.forEach((panel, k) => panel.show(wanted[k]));
+	});
 
 	return panels;
 }

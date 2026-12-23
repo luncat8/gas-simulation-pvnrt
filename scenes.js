@@ -74,6 +74,23 @@ function block(g, x, y, size, type) {
 	return Int32Array.from(cells);
 }
 
+/** Closed room. Corners in cells of the 64 grid, walls one such cell thick. */
+function room(g, x0, y0, x1, y1) {
+	const { N, W, type } = g, s = N / 64;
+	const fill = (inset, value) => {
+		for (let y = (y0 + inset) * s; y < (y1 + 1 - inset) * s; y++)
+			type.fill(value, (y + 1) * W + (x0 + inset) * s + 1, (y + 1) * W + (x1 + 1 - inset) * s + 1);
+	};
+	fill(0, SOLID);
+	fill(1, 0);
+}
+
+/** Outdoor air on the outermost cells. */
+function openEdge(g) {
+	const { N, W, type } = g;
+	for (let k = 1; k <= N; k++) type[W + k] = type[N * W + k] = type[k * W + 1] = type[k * W + N] = AIR;
+}
+
 /** Cells along a polyline given in cell units, about one cell apart. */
 function routeCells(g, points) {
 	const cells = [];
@@ -179,6 +196,21 @@ const SCENES = {
 				return { name, source, sink, path: routeCells(g, points) };
 			});
 			return { par: { depletion: 0.03 * scale, srcT: 500 }, routes };
+		},
+	},
+	house: {
+		label: "House",
+		views: ["heat", "ground", "temperature"], // cause, memory, result
+		// Two equal closed rooms, one with a roof: only the other one follows the outdoors. The start is
+		// close to the temperature that sun and cooling settle at.
+		build(g) {
+			const s = g.N / 64;
+			g.reset(P0, 270);
+			openEdge(g);
+			room(g, 8, 20, 28, 43);
+			room(g, 35, 20, 55, 43);
+			g.cover(8 * s, 20 * s, 29 * s - 1, 44 * s - 1, true);
+			return { par: { sky: true, cool: 30, depletion: 0, conduct: 3 }, pin: [18.5 / 64, 0.5] };
 		},
 	},
 };
