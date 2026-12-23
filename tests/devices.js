@@ -12,7 +12,7 @@ const { Gas, TICK, CV, SOLID, AIR, DEFAULTS } = load("root");
 
 const index = (g, x, y) => (y + 1) * g.W + x + 1;
 const ticks = (g, seconds) => { for (let k = 0; k < Math.round(seconds / TICK); k++) g.step(); };
-const gas = (N = 17, par = {}) => new Gas(N, { ...DEFAULTS, depletion: 0, conduct: 0, ...par });
+const gas = (N = 17, par = {}) => new Gas(N, { ...DEFAULTS, depletion: 0, conduct: 0, soak: 0, ...par });
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} not close to ${b}`);
 
 function speed(g, i) {

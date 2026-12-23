@@ -13,7 +13,6 @@ class CanvasRenderer {
 			speed: { min: 0, max: 0 },
 			direction: { min: 0, max: 0 },
 			friction: { min: 0, max: 0 },
-			heat: { min: 0, max: 0 },
 			ground: { min: 0, max: 0 },
 		};
 		this.syncSize();
@@ -31,7 +30,7 @@ class CanvasRenderer {
 
 	/** Attach a canvas element and return its view descriptor. */
 	attach(canvas, mode) {
-		const panel = { canvas, ctx: canvas.getContext("2d", { alpha: false }), mode, swap: false };
+		const panel = { canvas, ctx: canvas.getContext("2d", { alpha: false }), mode, tool: "hold", swap: false };
 		const resize = new ResizeObserver(() => {
 			const size = Math.round(canvas.clientWidth * devicePixelRatio);
 			if (size && canvas.width !== size) canvas.width = canvas.height = size;
@@ -44,8 +43,8 @@ class CanvasRenderer {
 		const { canvas, ctx, mode } = panel, g = run.gas, size = canvas.width;
 		if (!size) return;
 		const scale = size / g.N, dpr = devicePixelRatio;
-		const { fricOn, heatOn, sky } = g.par;
-		const off = (mode === "friction" && !fricOn) || (mode === "heat" && !heatOn && !sky) || (mode === "ground" && !sky);
+		const { fricOn, soak, sky } = g.par;
+		const off = (mode === "friction" && !fricOn) || (mode === "ground" && !soak && !sky);
 		paintField(mode, g, run.ranges[mode], this.pixels, this.extents[mode]);
 		this.bufCtx.putImageData(this.image, 0, 0);
 		ctx.imageSmoothingEnabled = false;
@@ -58,6 +57,7 @@ class CanvasRenderer {
 		ctx.globalAlpha = 1;
 		ctx.setTransform(scale, 0, 0, scale, 0, 0);
 		this.roofs(ctx, dpr / scale);
+		if (mode === "ground") this.outline(ctx, run.marks.rim, dpr / scale);
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		if (run.tracers) run.particles.draw(ctx, scale, dpr);
 
@@ -81,16 +81,16 @@ class CanvasRenderer {
 		}
 
 		if (pointer.hover) {
-			const { x, y } = pointer.hover, here = pointer.hover.panel === panel;
+			const { x, y } = pointer.hover, here = pointer.hover.panel === panel, brush = pointer.brush(panel);
 			ctx.beginPath();
-			if (here && STRENGTH[mode]) ctx.arc(x * scale, y * scale, BRUSH * scale, 0, 2 * Math.PI);
-			else if (here && mode === "ground") {
+			if (here && (STRENGTH[brush] || brush === "hold")) ctx.arc(x * scale, y * scale, BRUSH * scale, 0, 2 * Math.PI);
+			else if (here && brush === "roof") {
 				const s = pointer.stroke, fromX = s ? s.fromX : x, fromY = s ? s.fromY : y;
 				const left = Math.floor(Math.min(x, fromX)), top = Math.floor(Math.min(y, fromY));
 				const right = Math.floor(Math.max(x, fromX)) + 1, bottom = Math.floor(Math.max(y, fromY)) + 1;
 				ctx.rect(left * scale, top * scale, (right - left) * scale, (bottom - top) * scale);
 			}
-			else if (here && mode === "pressure") {
+			else if (here && brush === "pressure") {
 				const c = Math.max(scale, 6 * dpr);
 				ctx.rect((Math.floor(x) + 0.5) * scale - c / 2, (Math.floor(y) + 0.5) * scale - c / 2, c, c);
 			} else {

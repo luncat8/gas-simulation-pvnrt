@@ -21,13 +21,14 @@
 - Still gas hardly conducts heat: one heater cell held at 350 K warms a closed 16x16 room by 3 K per minute. `conduct` controls gas mixing and is capped at `0.2 / dt`; wall faces stay at `WALL_CONDUCTION`, so stronger mixing does not make walls leak.
 - The outer ghost face must not conduct: it can leak heat after a direct edit before the ghost rim is refreshed. Zero both advection and conduction there.
 - An exchange that is slow against a tick (ground and air, 1 per second) belongs in one pass per tick. In every substep it cost 11 to 15% instead of 4 to 8%, for the same result.
+- A constant K/s below the gas has no end: gas ran from the 50 K floor to 790 K. Hold a temperature instead; the exchange then stops by itself.
 - A roofed room is only steady when it starts at `balance`: walls conduct, so any other start drifts towards the outdoors.
 
 ## Page
 
 - Colour ranges that follow a daily cycle make steady rooms change colour. Ranges with day and night on hold the whole day.
 - Look at the page at 1280x720 to 1440x800: a view is only 304 px wide there, which leaves 120 px for its name beside the legend.
-- No browser in the sandbox: `npm i puppeteer-core @sparticuz/chromium` in `/tmp`, unpack its `al2023`, `fonts` and `swiftshader` archives, set `LD_LIBRARY_PATH` to the `lib` folder of `al2023` in every shell call. It opens `file://` pages.
+- No browser in the sandbox: `npm i puppeteer-core @sparticuz/chromium` in `/tmp`, unpack its `al2023`, `fonts` and `swiftshader` archives, set `LD_LIBRARY_PATH` to the `lib` folder of `al2023` in every shell call. Copy the fonts to `/tmp/fonts` and set `FONTCONFIG_PATH` to it, and `HOME` to a writable folder, otherwise the page crashes with "Navigating frame was detached". It opens `file://` pages.
 
 ## Browser globals
 

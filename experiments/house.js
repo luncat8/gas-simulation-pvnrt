@@ -5,6 +5,7 @@ function house64(g, SOLID, AIR) {
 	const index = (x, y) => (y + 1) * g.W + x + 1;
 	g.par.depletion = 0;
 	g.par.conduct = 3;
+	g.par.soak = 0; // heaters and blowers alone
 	g.par.airT = 270;
 	g.reset(g.par.airP, g.par.airT);
 	for (let k = 0; k < g.N; k++) {

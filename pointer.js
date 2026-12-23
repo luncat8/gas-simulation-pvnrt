@@ -1,7 +1,7 @@
-// owns: pointer hover, brush strokes, roof rectangle, touch swap, brush strength
+// owns: pointer hover, brush strokes, held ground, roof rectangle, touch swap, brush strength
 // edit for: mouse/touch interaction, stroke stamping, source/sink placement
 
-const STRENGTH = { temperature: 500, friction: 10, heat: 60 }; // brush, units per s
+const STRENGTH = { temperature: 500, friction: 10 }; // brush, units per s
 
 class Pointer {
 	hover = null;
@@ -11,6 +11,11 @@ class Pointer {
 		run.on("load", () => {
 			this.stroke = null;
 		});
+	}
+
+	/** What a stroke does in a view: its field, or in the ground view the tool chosen there. */
+	brush(panel) {
+		return panel.mode === "ground" ? panel.tool : panel.mode;
 	}
 
 	attach(panel) {
@@ -29,8 +34,8 @@ class Pointer {
 			canvas.setPointerCapture(e.pointerId);
 			const primary = (e.button === 0 && !e.ctrlKey) !== panel.swap;
 			this.hover = { panel, x, y };
-			this.stroke = { panel, sign: primary ? 1 : -1, put: 0, x, y, lastX: x, lastY: y, fromX: x, fromY: y };
-			if (panel.mode === "pressure") {
+			this.stroke = { panel, brush: this.brush(panel), sign: primary ? 1 : -1, put: 0, x, y, lastX: x, lastY: y, fromX: x, fromY: y };
+			if (this.stroke.brush === "pressure") {
 				const want = primary ? SOURCE : SINK;
 				this.stroke.put = this.near(x, y, want) ? 0 : want;
 			}
@@ -46,7 +51,7 @@ class Pointer {
 		};
 		const up = (e) => {
 			if (this.stroke && this.stroke.panel === panel) {
-				if (panel.mode !== "ground") this.applyStroke(0);
+				if (this.stroke.brush !== "roof") this.applyStroke(0);
 				else if (e.type === "pointerup") this.roofStroke();
 				this.stroke = null;
 			}
@@ -87,8 +92,8 @@ class Pointer {
 	applyStroke(dt) {
 		const s = this.stroke;
 		if (!s) return;
-		const g = run.gas, { mode } = s.panel, dx = s.x - s.lastX, dy = s.y - s.lastY;
-		if (mode === "pressure") {
+		const g = run.gas, { brush } = s, dx = s.x - s.lastX, dy = s.y - s.lastY;
+		if (brush === "pressure") {
 			const erase = s.sign > 0 ? SOURCE : SINK, reach = s.put ? 0 : this.slop();
 			const steps = Math.ceil(2 * Math.max(Math.abs(dx), Math.abs(dy))) || 1;
 			for (let k = 0; k <= steps; k++) {
@@ -101,17 +106,17 @@ class Pointer {
 			}
 			g.markSolid();
 			run.remark();
-		} else if (STRENGTH[mode]) {
+		} else if (STRENGTH[brush] || brush === "hold") {
 			const stamps = Math.ceil(Math.hypot(dx, dy) / (BRUSH / 2)) || 1;
-			const peak = mode === "friction" ? run.fricPeak : mode === "heat" ? run.heatPeak : 0;
-			const dose = (s.sign * Math.max(STRENGTH[mode], peak) * dt) / stamps;
+			const peak = brush === "friction" ? run.fricPeak : 0;
+			const dose = (s.sign * Math.max(STRENGTH[brush], peak) * dt) / stamps;
 			for (let k = 1; k <= stamps; k++) {
 				const x = s.lastX + (dx * k) / stamps, y = s.lastY + (dy * k) / stamps;
-				if (mode === "temperature") g.heatBrush(x, y, dose);
-				else if (mode === "friction") g.mapBrush(g.fric, x, y, dose, MIN_FRICTION);
-				else g.mapBrush(g.heat, x, y, dose);
+				if (brush === "hold") run.holdBrush(x, y, s.sign > 0);
+				else if (brush === "temperature") g.heatBrush(x, y, dose);
+				else g.mapBrush(g.fric, x, y, dose, MIN_FRICTION);
 			}
-			if (mode !== "temperature") run.measureMaps();
+			if (brush === "friction") run.measureMaps();
 		}
 		s.lastX = s.x;
 		s.lastY = s.y;

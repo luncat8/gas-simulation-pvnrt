@@ -32,7 +32,7 @@
 					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
 				</span>
 				<span class="check-with-note">
-					<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs keep both away">
+					<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs and held ground keep them away">
 						<input type="checkbox" id="opt-sky" />
 						Day and night
 					</label>
@@ -153,7 +153,7 @@
 						</div>
 					</div>
 					<div class="tools-temperature" hidden>
-						<label class="slider" title="Heat mixing between gas cells (cells²/s); separate from the heating/cooling map.">
+						<label class="slider" title="Heat mixing between gas cells (cells²/s); the ground has its own exchange.">
 							<span>Heat transfer</span>
 							<input type="range" class="tool-conduct" min="0" max="1000" step="0.1" aria-label="Heat transfer" />
 							<span class="slider-text tool-conduct-text"></span>
@@ -173,9 +173,27 @@
 							</div>
 						</div>
 					</div>
-					<div class="tools-ground tools-row" hidden>
-						<button type="button" class="btn tool-roofs">Remove roofs</button>
-						<span class="muted tool-idle">Roofs and ground act while Day and night is on.</span>
+					<div class="tools-ground" hidden>
+						<div class="tools-row">
+							<div role="group" aria-label="Ground tool" class="group">
+								<button type="button" class="btn tool-hold">Hold</button>
+								<button type="button" class="btn tool-roof">Roof</button>
+							</div>
+							<button type="button" class="btn tool-patches" title="Hold all ground at patches of heat and cold">Noise</button>
+							<button type="button" class="btn tool-release">Release all</button>
+							<button type="button" class="btn tool-roofs">Remove roofs</button>
+						</div>
+						<label class="slider tool-hold-row" title="Temperature of held ground. The air never changes it">
+							<span>Hold at</span>
+							<input type="range" class="tool-hold-t" min="100" max="600" step="10" />
+							<span class="slider-text tool-hold-text"></span>
+						</label>
+						<label class="slider" title="How fast ground and air exchange heat. 0 switches the ground off">
+							<span>Exchange</span>
+							<input type="range" class="tool-soak" min="0" max="3" step="0.01" />
+							<span class="slider-text tool-soak-text"></span>
+						</label>
+						<span class="muted tool-idle">Roofs act while Day and night is on.</span>
 					</div>
 				</div>
 			</section>

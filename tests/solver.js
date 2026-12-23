@@ -21,7 +21,7 @@ function scene(id, momentum = true, N = 64) {
 }
 
 function closedBox(momentum = true, N = 64) {
-	return new Gas(N, { ...DEFAULTS, momentum, depletion: 0 });
+	return new Gas(N, { ...DEFAULTS, momentum, depletion: 0, soak: 0 });
 }
 
 function run(g, seconds) {
@@ -114,10 +114,12 @@ describe("shape", () => {
 		it(`keeps a centred blob symmetric, also across the diagonal, momentum ${momentum}`, () => {
 			const g = closedBox(momentum);
 			hotBlob(g, 32, 32, 6, 900);
+			g.par.soak = 1;
 			for (const i of cells(g)) {
 				const r = Math.hypot((i % g.W) - 32.5, Math.floor(i / g.W) - 32.5);
 				g.fric[i] = 3 * Math.cos(r / 3);
-				g.heat[i] = 20 * Math.sin(r / 4);
+				g.held[i] = 1;
+				g.ground[i] = 300 + 100 * Math.sin(r / 4);
 			}
 			run(g, 2);
 			const at = (x, y) => g.U[(y + 1) * g.W + x + 1];
@@ -141,10 +143,10 @@ describe("shape", () => {
 
 describe("extreme settings", () => {
 	const extremes = [
-		{ srcP: 1e7, srcT: 1e6, depletion: 1, fricRate: 100, heatRate: 100 },
+		{ srcP: 1e7, srcT: 1e6, depletion: 1, fricRate: 100, soak: 100 },
 		{ srcP: 1e9, srcT: 50 },
-		{ srcP: 0, srcT: 50, depletion: 0, fricRate: 0, heatRate: 3 },
-		{ momentum: false, srcP: 1e7, srcT: 1e6, depletion: 1, fricRate: 100, heatRate: 100 },
+		{ srcP: 0, srcT: 50, depletion: 0, fricRate: 0, soak: 3 },
+		{ momentum: false, srcP: 1e7, srcT: 1e6, depletion: 1, fricRate: 100, soak: 100 },
 		{ momentum: false, srcP: 1e9, srcT: 50 },
 	];
 	for (const par of extremes) {
@@ -448,7 +450,7 @@ describe("solid walls and outdoor air", () => {
 describe("heat transfer", () => {
 	for (const conduct of [0.1, 3, 10, 1000]) for (const temperature of [100, 300]) for (const momentum of [true, false]) {
 		it(`stays bounded and conserves heat at ${conduct}, ${temperature} K, momentum ${momentum}`, () => {
-			const g = new Gas(16, { ...DEFAULTS, momentum, depletion: 0, conduct, airT: temperature, srcT: temperature });
+			const g = new Gas(16, { ...DEFAULTS, momentum, depletion: 0, conduct, soak: 0, airT: temperature, srcT: temperature });
 			g.reset(101.3, temperature);
 			for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
 				const i = index(g, x, y), t = x < 8 ? temperature - 30 : temperature + 30;

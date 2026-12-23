@@ -8,8 +8,7 @@ const DEFAULTS = {
 	srcT: 300,
 	fricOn: true,
 	fricRate: 1,
-	heatOn: true,
-	heatRate: 1,
+	soak: 1, // 1/s, heat exchange between ground and air. 0 switches the ground off
 	conduct: 0.1,
 	airP: P0,
 	airT: 270,
@@ -21,7 +20,7 @@ const DEFAULTS = {
 };
 
 const FRICTION_NOISE = { amp: 5, bias: 2 }; // 1/s, so roughly a third of the map accelerates
-const HEAT_NOISE = { amp: 30, bias: 0 }; // K/s
+const GROUND_NOISE = { amp: 100, bias: T0 }; // K
 
 /** Seeded generator: same seed, same map. */
 function mulberry32(seed) {
@@ -107,6 +106,8 @@ function routeCells(g, points) {
 const ROOMS = 8; // rooms across the box
 const MAZE_ROWS = 7; // the maze takes the top seven eighths, the direct lane the last one
 const MAZE_WALL = 4000; // 1/s, solid (see WALL)
+const MAZE_GROUND = 100; // K
+const MAZE_SOAK = 0.06; // 1/s on the 64 grid
 const LANE_FRICTION = 35; // 1/s on the 64 grid. Finer grids make the lane longer, so it drags less
 
 /**
@@ -166,7 +167,8 @@ const SCENES = {
 		label: "Noise maps",
 		build(g) {
 			noise(g.fric, g.N, 35, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
-			noise(g.heat, g.N, 21, HEAT_NOISE.amp, HEAT_NOISE.bias);
+			noise(g.ground, g.N, 21, GROUND_NOISE.amp, GROUND_NOISE.bias);
+			g.held.fill(1);
 			block(g, 0.23, 0.31, 1, SOURCE);
 			block(g, 0.75, 0.68, 1, SOURCE);
 			block(g, 0.8, 0.2, 1, SINK);
@@ -183,24 +185,25 @@ const SCENES = {
 	maze: {
 		label: "Maze",
 		// Hot gas has two ways from a source to a sink: through a long maze without friction, or
-		// straight along a short lane with friction. Both cool at the same rate, so what arrives
-		// tells them apart. Corridors are as many times longer as the grid is larger, so the loss
-		// rates shrink to match.
+		// straight along a short lane with friction. The ground is equally cold on both, so what arrives
+		// tells them apart. Corridors are as many times longer as the grid is larger, so the
+		// rates of loss shrink to match.
 		build(g) {
 			const scale = 64 / g.N;
 			const { way, lane } = maze(g, 6);
-			g.heat.fill(-15 * scale);
+			g.ground.fill(MAZE_GROUND);
+			g.held.fill(1);
 			const routes = [["Maze", way], ["Direct lane", lane]].map(([name, points]) => {
 				const [[ax, ay], [bx, by]] = [points[0], points[points.length - 1]];
 				const source = block(g, ax / g.N, ay / g.N, 2, SOURCE), sink = block(g, bx / g.N, by / g.N, 2, SINK);
 				return { name, source, sink, path: routeCells(g, points) };
 			});
-			return { par: { depletion: 0.03 * scale, srcT: 500 }, routes };
+			return { par: { depletion: 0.03 * scale, soak: MAZE_SOAK * scale, srcT: 500 }, routes };
 		},
 	},
 	house: {
 		label: "House",
-		views: ["heat", "ground", "temperature"], // cause, memory, result
+		views: ["ground", "temperature", "speed"],
 		// Two equal closed rooms, one with a roof: only the other one follows the outdoors. The start is
 		// close to the temperature that sun and cooling settle at.
 		build(g) {
@@ -220,5 +223,6 @@ function loadScene(g, id) {
 	g.par = { ...DEFAULTS, momentum: g.par.momentum }; // a choice of solver, so scenes can be compared in it
 	const setup = SCENES[id].build(g);
 	Object.assign(g.par, setup.par);
+	g.measureGround();
 	return setup;
 }

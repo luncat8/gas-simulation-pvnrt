@@ -14,7 +14,7 @@ class Run {
 	pinning = false;
 	routes = [];
 	fricPeak = 0;
-	heatPeak = 0;
+	hold = 400; // K, what the ground brush sets
 	stepMs = 0;
 	seed = 100;
 	loaded = null;
@@ -33,7 +33,6 @@ class Run {
 			speed: new ColorRange(),
 			direction: new ColorRange(),
 			friction: new ColorRange(),
-			heat: new ColorRange(),
 			ground: new ColorRange(),
 		};
 		this.load("noise", 64);
@@ -93,12 +92,33 @@ class Run {
 		this.emit("change");
 	}
 
-	setMap(name, kind) {
-		const map = this.gas[name], { amp, bias } = name === "fric" ? FRICTION_NOISE : HEAT_NOISE;
-		if (kind === "flat") map.fill(0);
-		else noise(map, this.gas.N, this.seed++, amp, bias);
-		if (name === "fric") this.gas.markSolid();
+	setFriction(kind) {
+		const { fric, N } = this.gas;
+		if (kind === "flat") fric.fill(0);
+		else noise(fric, N, this.seed++, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
+		this.gas.markSolid();
 		this.measureMaps();
+	}
+
+	/** Noise holds all ground at patches of heat and cold, release lets all of it go. */
+	setGround(kind) {
+		const { ground, held, type, N } = this.gas, on = kind === "noise";
+		if (on) noise(ground, N, this.seed++, GROUND_NOISE.amp, GROUND_NOISE.bias);
+		for (let i = 0; i < held.length; i++) held[i] = on && type[i] !== AIR ? 1 : 0;
+		this.gas.measureGround();
+		this.remark();
+	}
+
+	/** Hold the ground under the brush at the chosen temperature, or let it go. */
+	holdBrush(x, y, on) {
+		this.gas.holdBrush(x, y, this.hold, on);
+		this.gas.measureGround();
+		this.remark();
+	}
+
+	setHold(t) {
+		this.hold = t;
+		this.emit("change");
 	}
 
 	clearCells() {
@@ -183,36 +203,31 @@ class Run {
 		r.pressure.follow(Math.max(g.pMin, g.pMean - spread), Math.min(g.pMax, g.pMean + spread), 0.04 * g.pMean + 0.01, dt);
 		r.speed.follow(0, g.sMax, 0.5, dt);
 		r.direction.follow(0, g.sMax, 0.5, dt);
-		const f = Math.max(0.1, this.fricPeak * par.fricRate), painted = this.heatPeak * par.heatRate;
+		const f = Math.max(0.1, this.fricPeak * par.fricRate);
 		r.friction.follow(-f, f, 0, dt);
-		if (par.sky) this.dayRanges(par.heatOn ? painted : 0, dt);
+		if (par.sky) this.dayRanges(dt);
 		else {
 			r.temperature.follow(g.tMin, g.tMax, 20, dt);
-			r.heat.follow(-Math.max(1, painted), Math.max(1, painted), 0, dt);
-			r.ground.follow(g.gMin, g.gMax, 10, dt);
+			const d = Math.max(5, g.gMax - T0, T0 - g.gMin);
+			r.ground.follow(T0 - d, T0 + d, 0, dt);
 		}
 	}
 
 	/** With day and night on, ranges hold the whole day: following it, they would make steady rooms change colour. */
-	dayRanges(painted, dt) {
-		const g = this.gas, r = this.ranges, { sun, cool, outdoor, day } = g.par, { balance } = g;
-		const swing = DAY_SWING * sun, d = Math.max(5, swing, g.gMax - balance, balance - g.gMin);
-		const h = Math.max(1, painted + (Math.max(Math.PI * sun, cool * (balance / T0) ** 4) + Math.abs(outdoor)) / day);
+	dayRanges(dt) {
+		const g = this.gas, r = this.ranges, { balance } = g;
+		const swing = DAY_SWING * g.par.sun, d = Math.max(5, swing, g.gMax - balance, balance - g.gMin);
 		r.temperature.follow(Math.min(g.tMin, balance - swing), Math.max(g.tMax, balance + swing), 20, dt);
 		r.ground.follow(balance - d, balance + d, 0, dt);
-		r.heat.follow(-h, h, 0, dt);
 	}
 
 	measureMaps() {
-		let fp = 0, hp = 0;
-		const fric = this.gas.fric, heat = this.gas.heat;
+		let fp = 0;
+		const { fric } = this.gas;
 		for (let i = 0; i < fric.length; i++) {
 			const af = Math.abs(fric[i]);
 			if (af > fp) fp = af;
-			const ah = Math.abs(heat[i]);
-			if (ah > hp) hp = ah;
 		}
 		this.fricPeak = fp;
-		this.heatPeak = hp;
 	}
 }

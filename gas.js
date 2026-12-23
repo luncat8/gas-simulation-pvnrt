@@ -43,7 +43,6 @@ const BULK = 0.03; // damping of compression waves
 const WALL_CONDUCTION = 0.1; // heat transfer through a wall face, independent of gas mixing
 const CV = 2.5 * R; // J/(mol K), two-atom gas
 const GROUND = 2; // heat held by the ground of a cell, in multiples of its air at P0, T0
-const SOAK = 1; // 1/s, heat exchange between the ground and the air above it
 const GROUND_N = (GROUND * P0) / (R * T0); // the same as moles of gas
 const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
 
@@ -97,8 +96,8 @@ class Gas {
 		this.gx = f(); // heat through right / bottom face
 		this.gy = f();
 		this.fric = f(); // friction map, 1/s, negative accelerates
-		this.heat = f(); // heater/cooler map, K/s
 		this.ground = f(); // temperature of the ground, K
+		this.held = new Uint8Array(this.W * this.W); // 1 = the ground keeps its temperature, whatever the air does
 		this.roof = new Uint8Array(this.W * this.W); // 1 = no sun and no night sky, whatever the type below
 		this.type = new Uint8Array(this.W * this.W); // 0 | SOURCE | SINK | SOLID | AIR
 		this.solid = new Uint8Array(this.W * this.W);
@@ -115,9 +114,10 @@ class Gas {
 		this.T.fill(T);
 		this.U.fill(P / R);
 		this.p.fill(P);
-		for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.heat, this.drained, this.drainedU]) a.fill(0);
+		for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.drained, this.drainedU]) a.fill(0);
 		this.type.fill(0);
 		this.roof.fill(0);
+		this.held.fill(0);
 		this.ground.fill(T);
 		this.phase = 0.25; // around noon the heat in ground and air is at its mean for the day
 		this.markSolid();
@@ -134,7 +134,7 @@ class Gas {
 		return fricOn && fricRate > 0 ? WALL / fricRate : Infinity;
 	}
 
-	/** Sun and outdoor slider now: what every cell without a roof gets, K/s. */
+	/** Sun and outdoor slider now: what all free ground without a roof gets, K/s. */
 	get daylight() {
 		const { sun, outdoor, day } = this.par;
 		return (sun * Math.PI * Math.max(0, Math.sin(2 * Math.PI * this.phase)) + outdoor) / day;
@@ -144,14 +144,6 @@ class Gas {
 	get balance() {
 		const { sun, outdoor, cool } = this.par;
 		return Math.max(T_MIN, T0 * (Math.max(0, sun + outdoor) / cool) ** 0.25);
-	}
-
-	/** The whole heating/cooling map at cell i, K/s: painted, and without a roof also sun, slider and loss. */
-	mapAt(i, daylight = this.daylight) {
-		const { heatOn, heatRate, sky, cool, day } = this.par, painted = heatOn ? heatRate * this.heat[i] : 0;
-		if (!sky || this.roof[i]) return painted;
-		const warm = (this.ground[i] / T0) ** 2;
-		return painted + daylight - (cool / day) * warm * warm;
 	}
 
 	/** Derived walls, including the ghost rim; called after edits and before every tick. */
@@ -164,13 +156,13 @@ class Gas {
 	step() {
 		this.markSolid();
 		// Stability depends on temperature only, never on pressure: c2 is the speed of sound squared.
-		const { momentum, sky, srcT, airT } = this.par;
-		const c2 = R * Math.max(this.hottest, srcT, this.devices.hot, sky ? this.gMax : airT);
+		const { momentum, sky, soak, srcT, airT } = this.par;
+		const c2 = R * Math.max(this.hottest, srcT, this.devices.hot, this.gMax, sky ? 0 : airT);
 		const longest = momentum ? CFL / Math.sqrt(c2) : (SPREAD * SLOWDOWN * OPEN) / c2;
 		const sub = (this.sub = Math.min(MAX_SUB, Math.ceil(TICK / longest)));
 		// Without momentum the limit on each face takes over from here, so time need not slow down.
 		this.dt = momentum ? Math.min(TICK / sub, longest) : TICK / sub;
-		if (sky) this.warmGround();
+		if (sky || soak > 0) this.warmGround();
 		for (let k = 0; k < sub; k++) {
 			this.outflow();
 			this.flux(this.u, this.fx, this.gx, 1);
@@ -195,29 +187,29 @@ class Gas {
 		this.time += sub * this.dt;
 	}
 
-	// Ground pass, once per tick and on cell i only. The map warms or cools the ground, then ground and air
-	// exchange heat. A map value counts for both together, so the ground takes 1 + 1 / GROUND times as much
-	// and passes the rest on. Loss and exchange are implicit: no temperature, no amount of gas and no length
-	// of a day can make them overshoot.
+	// Ground pass, once per tick and on cell i only. Free ground takes sun and sky, then trades heat with the air:
+	// what one gives, the other gets. Held ground is the limit of endless heat, so it only gives. Sun and loss count
+	// for ground and air together, so the ground takes 1 + 1 / GROUND times as much and passes the rest on.
+	// Loss and exchange are implicit: no temperature, no amount of gas and no length of a day can make them overshoot.
 	warmGround() {
-		const { N, W, par, n, U, T, heat, ground, roof, type } = this, time = this.sub * this.dt;
-		this.phase = (this.phase + time / par.day) % 1;
-		const both = (1 + 1 / GROUND) * time, q = par.heatOn ? both * par.heatRate : 0;
+		const { N, W, par, n, U, T, ground, held, roof, type } = this, time = this.sub * this.dt;
+		if (par.sky) this.phase = (this.phase + time / par.day) % 1;
+		const both = par.sky ? (1 + 1 / GROUND) * time : 0;
 		const open = both * this.daylight, loss = (both * par.cool) / (par.day * T0 ** 4);
-		const soak = SOAK * time, share = 1 / GROUND_N;
+		const soak = par.soak * time, share = 1 / GROUND_N;
 		let lo = Infinity, hi = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				const m = n[i], k = type[i];
-				let g = ground[i] + q * heat[i];
-				if (!roof[i]) {
+				const m = n[i], k = type[i], give = held[i] ? 0 : share;
+				let g = ground[i];
+				if (give && !roof[i]) {
 					g += open;
 					if (g > T_MIN) g /= 1 + loss * g * g * g;
+					if (g < T_MIN) g = T_MIN;
 				}
-				if (g < T_MIN) g = T_MIN;
 				if (m > 0 && (k === 0 || k === AIR)) {
-					const x = (soak * (m * g - U[i])) / (1 + soak + soak * share * m);
-					g -= x * share;
+					const x = (soak * (m * g - U[i])) / (1 + soak + soak * give * m);
+					g -= x * give;
 					U[i] += x;
 					T[i] = U[i] / m;
 				}
@@ -280,12 +272,11 @@ class Gas {
 			}
 	}
 
-	// Pass 3: apply fluxes, depletion, heaters, sources and sinks. T = U/n is the mass-weighted mix.
+	// Pass 3: apply fluxes, depletion, sources and sinks. T = U/n is the mass-weighted mix.
 	// Walls take part in all of it but are left out of the statistics.
 	cells() {
-		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, solid, heat, type, drained, drainedU, par, dt } = this;
+		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, solid, type, drained, drainedU, par, dt } = this;
 		const keep = Math.exp(-par.depletion * dt);
-		const q = par.heatOn && !par.sky ? par.heatRate * dt : 0; // else it went into the ground
 		const srcU = par.srcP / R, damp = par.momentum ? BULK / dt : 0; // no inertia, no waves to damp
 		const srcN = Math.fround(srcU / par.srcT); // as stored, or the mass balance would slowly drift
 		const airU = Math.fround(par.airP / R);
@@ -301,7 +292,7 @@ class Gas {
 					const kept = m * keep;
 					lost += m - kept;
 					m = kept;
-					h = h * keep + m * q * heat[i];
+					h = h * keep;
 					if (h < m * T_MIN) h = m * T_MIN;
 					if (m < EMPTY) m = h = 0;
 					stress = m * damp * ((ur - ul) + (vb - vt));
@@ -460,6 +451,30 @@ class Gas {
 	clearCells() {
 		for (let i = 0; i < this.type.length; i++) if (this.type[i] === SOURCE || this.type[i] === SINK) this.type[i] = 0;
 		this.markSolid();
+	}
+
+	/** Range of the ground, walls left out. The ground pass keeps it while running; edits have to ask. */
+	measureGround() {
+		const { N, W, ground, type } = this;
+		let lo = Infinity, hi = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (type[i] === SOLID) continue;
+				lo = Math.min(lo, ground[i]);
+				hi = Math.max(hi, ground[i]);
+			}
+		if (!hi) return;
+		this.gMin = lo;
+		this.gMax = hi;
+	}
+
+	/** Hold the ground under the brush at t kelvin, or let it go. Outdoor air stays free. */
+	holdBrush(x, y, t, on) {
+		this.brush(x, y, (i) => {
+			if (this.type[i] === AIR) return;
+			this.held[i] = on ? 1 : 0;
+			if (on) this.ground[i] = Math.max(T_MIN, t);
+		});
 	}
 
 	/** Put a roof over a rectangle of cells, corners included, or take it away. Outdoor air stays open. */

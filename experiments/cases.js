@@ -9,7 +9,7 @@ const { house64 } = require("./house.js");
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
-const { Gas, SOURCE, SOLID, AIR, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter } = load(process.argv[2]);
+const { Gas, SOURCE, SOLID, AIR, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter, MODES } = load(process.argv[2]);
 
 // Ticks are fixed, not timed, so that every target passes through the same states.
 const GRIDS = [
@@ -17,7 +17,7 @@ const GRIDS = [
 	{ N: 256, settle: 60, block: 3 },
 ];
 const BLOCKS = 15;
-const VIEWS = ["pressure", "temperature", "speed", "direction", "friction", "heat"];
+const VIEWS = ["pressure", "temperature", "speed", "direction", "friction", "ground"];
 const HEAP_NUMBER = 16; // bytes
 
 const report = (key, value) => console.log(`${key}=${typeof value === "number" ? Number(value.toPrecision(5)) : value}`);
@@ -113,8 +113,7 @@ function benchBrush() {
 	gas.heatBrush(40, 40, -500);
 	gas.mapBrush(gas.fric, 30, 30, -100, MIN_FRICTION);
 	gas.mapBrush(gas.fric, 30, 30, 50, MIN_FRICTION);
-	gas.mapBrush(gas.heat, 15, 45, 25);
-	report("brush_hash", hash(gas.n, gas.U, gas.T, gas.fric, gas.heat));
+	report("brush_hash", hash(gas.n, gas.U, gas.T, gas.fric));
 }
 
 function benchHistory() {
@@ -161,9 +160,10 @@ function benchRoutes() {
 
 function benchPaint() {
 	const gas = scene("maze", 256, true), pixels = new Uint32Array(256 * 256), extent = { min: 0, max: 0 };
-	const ranges = { pressure: [0, 1000], temperature: [250, 550], speed: [0, 80], direction: [0, 80], friction: [-50, 50], heat: [-30, 30] };
+	const ranges = { pressure: [0, 1000], temperature: [250, 550], speed: [0, 80], direction: [0, 80], friction: [-50, 50], ground: [0, 600] };
 	ticks(gas, 60);
 	for (const view of VIEWS) {
+		if (!MODES[view]) continue; // the prototype has no ground
 		const [lo, hi] = ranges[view], range = { lo, hi };
 		const run = (count) => {
 			for (let k = 0; k < count; k++) paintField(view, gas, range, pixels, extent);

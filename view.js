@@ -1,4 +1,4 @@
-// owns: colour tables, colour ranges, painting a field into pixels, source/sink and roof outlines
+// owns: colour tables, colour ranges, painting a field into pixels, outlines of sources, sinks, held ground and roofs
 // edit for: view modes, palettes, auto-range easing
 
 const MODES = {
@@ -7,7 +7,6 @@ const MODES = {
 	speed: { label: "Speed", unit: "cells/s" },
 	direction: { label: "Direction", unit: "°" },
 	friction: { label: "Friction field", unit: "1/s" },
-	heat: { label: "Heating field", unit: "K/s" },
 	ground: { label: "Ground", unit: "K" },
 };
 
@@ -39,7 +38,8 @@ const hueTable = Uint32Array.from({ length: HUES * SHADES }, (_, i) => {
 	return pack(ch(5), ch(3), ch(1));
 });
 
-const COOL_TO_WARM = table("c4e6ff 3f86e6 0e1013 dd5230 ffdca6");
+/** Bends a value axis around its middle, so that small differences show beside large ones. */
+const around = (power) => (t) => 0.5 + 0.5 * Math.sign(2 * t - 1) * Math.pow(Math.abs(2 * t - 1), power);
 
 const TABLES = {
 	pressure: table("440154 472d7b 3b528b 2c728e 21918c 28ae80 5ec962 addc30 fde725"),
@@ -48,10 +48,10 @@ const TABLES = {
 	speed: table("30123b 4145ab 4675ed 39a2fc 1bcfd4 24eca6 61fc6c a4fc3b d1e834 f3c63a fe9b2d f36315 d93806 b11901 7a0403",
 		(t) => Math.pow(t, 0.6)),
 	direction: hueTable,
-	// Green accelerates, violet resists. Bent around zero so that weak friction shows next to walls.
-	friction: table("c9ffe2 2fc48a 0e1013 8d55d6 ecd2ff", (t) => 0.5 + 0.5 * Math.sign(2 * t - 1) * Math.pow(Math.abs(2 * t - 1), 0.4)),
-	heat: COOL_TO_WARM,
-	ground: COOL_TO_WARM,
+	// Green accelerates, violet resists. Weak friction has to show next to walls.
+	friction: table("c9ffe2 2fc48a 0e1013 8d55d6 ecd2ff", around(0.4)),
+	// Day and night have to show next to held ground.
+	ground: table("c4e6ff 3f86e6 0e1013 dd5230 ffdca6", around(0.6)),
 };
 
 /** CSS gradient that matches a table, for the legend. */
@@ -108,19 +108,7 @@ function paintField(mode, g, range, px, seen) {
 	else if (mode === "pressure") paintLinear(g, g.U, R, range, TABLES.pressure, px, FREE, seen);
 	else if (mode === "temperature") paintLinear(g, g.T, 1, range, TABLES.temperature, px, FILLED, seen);
 	else if (mode === "friction") paintLinear(g, g.fric, g.par.fricRate, range, TABLES.friction, px, ALL, seen);
-	else if (mode === "ground") paintLinear(g, g.ground, 1, range, TABLES.ground, px, ALL, seen);
-	else if (g.par.sky) paintLinear(g, wholeMap(g), 1, range, TABLES.heat, px, ALL, seen);
-	else paintLinear(g, g.heat, g.par.heatRate, range, TABLES.heat, px, ALL, seen);
-}
-
-let whole = new Float32Array(0);
-
-/** Painted map plus sun and sky. Worked out for the picture, so a new roof shows while paused. */
-function wholeMap(g) {
-	if (whole.length !== g.heat.length) whole = new Float32Array(g.heat.length);
-	const { daylight } = g;
-	for (let i = 0; i < whole.length; i++) whole[i] = g.mapAt(i, daylight);
-	return whole;
+	else paintLinear(g, g.ground, 1, range, TABLES.ground, px, ALL, seen);
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
@@ -210,17 +198,18 @@ function hatch(g) {
 	return lines;
 }
 
-/** In cell units: outline of source and sink cells, a fill for the sinks, the source cells, and the roofs. */
+/** In cell units: outline of source and sink cells, a fill for the sinks, the source cells, held ground and the roofs. */
 function markers(g) {
-	const { N, W, type, roof } = g, outline = new Path2D(), sinks = new Path2D(), sources = [], eaves = new Path2D();
+	const { N, W, type, roof, held } = g, outline = new Path2D(), sinks = new Path2D(), sources = [], eaves = new Path2D(), rim = new Path2D();
 	for (let y = 0; y < N; y++)
 		for (let x = 0; x < N; x++) {
 			const i = (y + 1) * W + x + 1, k = type[i];
 			if (roof[i]) traceEdges(eaves, roof, i, W, x, y);
+			if (held[i]) traceEdges(rim, held, i, W, x, y);
 			if (k !== SOURCE && k !== SINK) continue;
 			if (k === SINK) sinks.rect(x, y, 1, 1);
 			else sources.push(i);
 			traceEdges(outline, type, i, W, x, y);
 		}
-	return { outline, sinks, sources, eaves, hatch: hatch(g) };
+	return { outline, sinks, sources, rim, eaves, hatch: hatch(g) };
 }

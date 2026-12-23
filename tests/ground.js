@@ -1,4 +1,4 @@
-// owns: automated checks of ground, day and night, outdoor settings and roofs
+// owns: automated checks of ground, day and night, outdoor settings, held ground and roofs
 // edit for: outdoor temperature, swing, slider ranges, roofs, ground heat
 
 const { describe, it } = require("node:test");
@@ -82,7 +82,7 @@ describe("day and night", () => {
 			let sum = 0;
 			for (let k = 0; k < 1000; k++) {
 				g.phase = half + (k + 0.5) / 2000;
-				sum += (g.mapAt(index(g, 2, 2)) * g.par.day) / 1000;
+				sum += (g.daylight * g.par.day - g.par.cool) / 1000; // the loss at 300 K
 			}
 			close(sum, half ? -20 : 20, 0.2);
 			light += sum;
@@ -193,9 +193,9 @@ describe("roofs", () => {
 			assert.deepEqual(state(covered(par)), state(dark));
 	});
 
-	for (const momentum of [true, false]) {
-		it(`keeps the heat in ground and air under a roof, momentum ${momentum}`, () => {
-			const g = world({ momentum }, 270, 32), share = (GROUND * P0) / (R * T0);
+	for (const [momentum, sky] of [[true, true], [false, true], [true, false]]) {
+		it(`keeps the heat in ground and air under a roof, momentum ${momentum}, day and night ${sky}`, () => {
+			const g = world({ momentum, sky }, 270, 32), share = (GROUND * P0) / (R * T0);
 			g.roof.fill(1);
 			for (const i of cells(g)) g.ground[i] = 200 + ((i * 37) % 200);
 			const heat = () => cells(g).reduce((s, i) => s + g.U[i] + share * g.ground[i], 0), before = heat();
@@ -219,20 +219,85 @@ describe("roofs", () => {
 		assert.equal(g.roof[index(g, 4, 3)], 1);
 	});
 
-	it("never changes the painted map, and switching day and night off brings the direct map back", () => {
-		const g = world({}, 300, 16);
-		for (const i of cells(g)) g.heat[i] = (i % 7) - 3;
-		const painted = g.heat.slice();
+	it("acts only while day and night are on, and without exchange changes nothing below it", () => {
+		const g = world({ ...HOUSE, soak: 0 }, 290, 16), covered = index(g, 4, 4), open = index(g, 12, 12);
 		g.cover(2, 2, 9, 9, true);
-		run(g, 2);
+		run(g, 3);
+		const before = g.ground[open];
+		assert.equal(g.ground[covered], 290);
+		assert.notEqual(before, 290);
 		g.par.sky = false;
-		const ground = g.ground.slice(), i = index(g, 4, 4);
 		run(g, 1);
-		assert.deepEqual(g.heat, painted);
-		assert.deepEqual(g.ground, ground);
-		assert.equal(g.mapAt(i), painted[i]);
+		assert.equal(g.ground[open], before);
 		g.par.sky = true;
-		assert.equal(g.mapAt(i), painted[i]);
+		run(g, 1);
+		assert.equal(g.ground[covered], 290);
+		assert.notEqual(g.ground[open], before);
+	});
+});
+
+describe("held ground", () => {
+	const DARK = { sky: false };
+
+	for (const [start, t] of [[300, 400], [300, 150]]) for (const density of [0.1, 1, 5])
+		it(`draws gas from ${start} to ${t} K at density ${density}, never past it and without changing itself`, () => {
+			const g = world({ ...DARK, soak: 3 }, start);
+			for (const i of cells(g)) {
+				g.n[i] *= density;
+				g.U[i] *= density;
+			}
+			g.held.fill(1);
+			g.ground.fill(t);
+			let last = start;
+			for (let k = 0; k < 600; k++) {
+				g.step();
+				const now = g.T[index(g, 4, 4)];
+				assert.ok(Math.abs(t - now) <= Math.abs(t - last) + 1e-3 && (t - now) * (t - start) > -0.1, `${now}`);
+				last = now;
+			}
+			close(last, t, 0.1);
+			for (const i of cells(g)) assert.equal(g.ground[i], t);
+		});
+
+	it("ignores sun, sky and roofs", () => {
+		const held = (par, roofed) => {
+			const g = world(par, 280);
+			g.held.fill(1);
+			g.ground.forEach((_, i) => (g.ground[i] = 250 + ((i * 37) % 60)));
+			if (roofed) g.roof.fill(1);
+			run(g, 5);
+			return state(g);
+		};
+		const plain = held({ sun: 0, cool: 10 });
+		assert.deepEqual(held({ sun: 120, cool: 120, outdoor: 40 }), plain);
+		assert.deepEqual(held({ sun: 120 }, true), plain);
+	});
+
+	it("is set and released by the brush only below it, never at the outdoor edge", () => {
+		const g = world(DARK, 300, 16);
+		airRing(g);
+		g.holdBrush(3, 8, 400, true);
+		for (const i of cells(g)) {
+			const x = (i % g.W) - 0.5, y = ((i / g.W) | 0) - 0.5, inside = Math.hypot(x - 3, y - 8) < 5 && g.type[i] !== AIR;
+			assert.equal(g.held[i], inside ? 1 : 0);
+			assert.equal(g.ground[i], inside ? 400 : 300);
+		}
+		run(g, 1);
+		const i = index(g, 3, 8);
+		assert.equal(g.ground[i], 400);
+		g.holdBrush(3, 8, 0, false);
+		assert.ok(g.held.every((v) => v === 0));
+		assert.equal(g.ground[i], 400);
+		run(g, 1);
+		assert.ok(g.ground[i] < 390);
+	});
+
+	it("does nothing at exchange 0", () => {
+		const g = world({ ...DARK, soak: 0 }, 300);
+		g.held.fill(1);
+		g.ground.fill(500);
+		run(g, 2);
+		for (const i of cells(g)) close(g.T[i], 300, 1e-3);
 	});
 });
 
@@ -263,7 +328,7 @@ describe("extremes", () => {
 			g.cover(8, 0, 15, 15, true);
 			for (const i of cells(g)) {
 				g.ground[i] = i % 2 ? 50 : 5000;
-				g.heat[i] = i % 3 ? 300 : -300;
+				g.held[i] = i % 3 ? 0 : 1;
 				if (g.type[i]) continue;
 				const scale = [0.001, 1, 10][i % 3];
 				g.n[i] *= scale;
