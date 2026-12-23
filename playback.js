@@ -10,9 +10,9 @@ function setupPlayback() {
 	const tracersCheck = $("opt-tracers");
 	const tracerHint = $("tracer-hint");
 
-	const sceneIds = Object.keys(SCENES);
+	const sceneIds = Object.keys(run.scenes);
 	const sceneBtns = sceneIds.map((id) => {
-		const btn = makeButton(SCENES[id].label, () => run.load(id, run.gas.N));
+		const btn = makeButton(run.scenes[id].label, () => run.load(id, run.gas.N));
 		sceneGroup.appendChild(btn);
 		return { id, btn };
 	});
@@ -25,7 +25,7 @@ function setupPlayback() {
 
 	pauseBtn.addEventListener("click", () => run.setPaused(!run.paused));
 	stepBtn.addEventListener("click", () => run.tick());
-	restartBtn.addEventListener("click", () => run.load(run.scene, run.gas.N));
+	restartBtn.addEventListener("click", () => run.restart());
 	tracersCheck.addEventListener("change", () => run.setTracers(tracersCheck.checked));
 
 	const sync = () => {

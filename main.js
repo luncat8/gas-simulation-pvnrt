@@ -3,11 +3,11 @@
 
 const $ = (id) => document.getElementById(id);
 
-const run = new Run();
+const run = new Run(SCENES, "noise");
 const perf = new PerfMeter();
 const pointer = new Pointer();
 const renderer = new CanvasRenderer();
-const views = setupPanels();
+const views = setupPanels($("views-container"));
 setupPlayback();
 setupHeader();
 setupOutdoors();

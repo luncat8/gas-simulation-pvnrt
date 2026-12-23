@@ -6,6 +6,7 @@ const STRENGTH = { temperature: 500, friction: 10 }; // brush, units per s
 class Pointer {
 	hover = null;
 	stroke = null;
+	builder = null; // takes the strokes while it is active: brush, tool, press(x, y, place), drag(x, y), free(i)
 
 	constructor() {
 		run.on("load", () => {
@@ -13,8 +14,10 @@ class Pointer {
 		});
 	}
 
-	/** What a stroke does in a view: its field, or in the ground view the tool chosen there. */
+	/** What a stroke does in a view: the builder's tool, the field, or in the ground view the tool chosen there. */
 	brush(panel) {
+		if (!panel.tools) return null;
+		if (this.builder && this.builder.active) return this.builder.brush;
 		return panel.mode === "ground" ? panel.tool : panel.mode;
 	}
 
@@ -26,8 +29,9 @@ class Pointer {
 		};
 		const down = (e) => {
 			if (e.button !== 0 && e.button !== 2) return;
+			if (!panel.tools) return;
 			const { x, y } = place(e);
-			if (run.pinning || e.shiftKey) {
+			if (run.pinning || (e.shiftKey && !this.builder)) {
 				run.togglePin(x, y);
 				return;
 			}
@@ -39,6 +43,7 @@ class Pointer {
 				const want = primary ? SOURCE : SINK;
 				this.stroke.put = this.near(x, y, want) ? 0 : want;
 			}
+			if (this.stroke.brush === "build") this.builder.press(x, y, primary);
 			this.applyStroke(TICK);
 		};
 		const move = (e) => {
@@ -93,7 +98,8 @@ class Pointer {
 		const s = this.stroke;
 		if (!s) return;
 		const g = run.gas, { brush } = s, dx = s.x - s.lastX, dy = s.y - s.lastY;
-		if (brush === "pressure") {
+		if (brush === "build") this.builder.drag(s.x, s.y);
+		else if (brush === "pressure") {
 			const erase = s.sign > 0 ? SOURCE : SINK, reach = s.put ? 0 : this.slop();
 			const steps = Math.ceil(2 * Math.max(Math.abs(dx), Math.abs(dy))) || 1;
 			for (let k = 0; k <= steps; k++) {
@@ -101,6 +107,7 @@ class Pointer {
 				for (let y = Math.max(0, cy - reach); y <= Math.min(g.N - 1, cy + reach); y++)
 					for (let x = Math.max(0, cx - reach); x <= Math.min(g.N - 1, cx + reach); x++) {
 						const i = (y + 1) * g.W + x + 1, k = g.type[i];
+						if (this.builder && !this.builder.free(i)) continue;
 						if (s.put ? k === 0 || k === SOURCE || k === SINK : k === erase) g.type[i] = s.put;
 					}
 			}

@@ -162,6 +162,8 @@ function maze(g, seed) {
 	};
 }
 
+const HOUSE_VIEWS = ["ground", "temperature", "speed"];
+
 const SCENES = {
 	noise: {
 		label: "Noise maps",
@@ -203,7 +205,6 @@ const SCENES = {
 	},
 	house: {
 		label: "House",
-		views: ["ground", "temperature", "speed"],
 		// Two equal closed rooms, one with a roof: only the other one follows the outdoors. The start is
 		// close to the temperature that sun and cooling settle at.
 		build(g) {
@@ -213,15 +214,15 @@ const SCENES = {
 			room(g, 8, 20, 28, 43);
 			room(g, 35, 20, 55, 43);
 			g.cover(8 * s, 20 * s, 29 * s - 1, 44 * s - 1, true);
-			return { par: { sky: true, cool: 30, depletion: 0, conduct: 3 }, pin: [18.5 / 64, 0.5] };
+			return { views: HOUSE_VIEWS, par: { sky: true, cool: 30, depletion: 0, conduct: 3 }, pin: [18.5 / 64, 0.5] };
 		},
 	},
 };
 
-function loadScene(g, id) {
+function loadScene(g, id, scenes = SCENES) {
 	g.reset();
 	g.par = { ...DEFAULTS, momentum: g.par.momentum }; // a choice of solver, so scenes can be compared in it
-	const setup = SCENES[id].build(g);
+	const setup = scenes[id].build(g);
 	Object.assign(g.par, setup.par);
 	g.measureGround();
 	return setup;

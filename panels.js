@@ -1,4 +1,4 @@
-// owns: the three view panels, their mode pickers, legends and per-mode tools
+// owns: the view panels, their markup, their mode pickers, legends and per-mode tools
 // edit for: view hints, touch swap labels, tool bindings
 
 const TOOLS = {
@@ -15,19 +15,105 @@ const TOOLS = {
 	roof: { hint: "Left drag: roof over a rectangle. Right drag: remove it.", actions: ["Roof", "Open"] },
 };
 
+const VIEW_MARKUP = `
+	<section class="view">
+		<div class="view-head">
+			<select aria-label="Field shown" class="picker"></select>
+			<div class="legend">
+				<span class="legend-lo"></span>
+				<span class="legend-bar" aria-hidden="true"></span>
+				<span class="legend-hi"></span>
+				<span class="legend-actual" title="Lowest and highest value actually on screen. Bright with an arrow: beyond the colour scale.">
+					<span class="legend-min"></span>
+					<span class="legend-actual-mid">actual</span>
+					<span class="legend-max"></span>
+				</span>
+			</div>
+		</div>
+		<canvas class="view-canvas"></canvas>
+		<div class="view-footer">
+			<p class="view-hint muted"></p>
+			<div class="touch-swap" hidden>
+				<div role="group" aria-label="Touch draws" class="group">
+					<button type="button" class="btn swap-0" aria-pressed="true"></button>
+					<button type="button" class="btn swap-1" aria-pressed="false"></button>
+				</div>
+			</div>
+			<div class="tools-pressure" hidden>
+				<label class="slider">
+					<span>Depletion</span>
+					<input type="range" class="tool-depletion" min="0" max="1" step="0.01" />
+					<span class="slider-text tool-depletion-text"></span>
+				</label>
+				<div class="tools-row" style="margin-top:0.625rem">
+					<label class="num-label">Source<input type="number" inputmode="decimal" min="0" step="any" class="num-input tool-srcp" /><span class="muted">kPa</span></label>
+					<label class="num-label">at<input type="number" inputmode="decimal" min="50" step="any" class="num-input tool-srct" /><span class="muted">K</span></label>
+					<button type="button" class="btn tool-clear">Remove all</button>
+				</div>
+			</div>
+			<div class="tools-temperature" hidden>
+				<label class="slider" title="Heat mixing between gas cells (cells²/s); the ground has its own exchange.">
+					<span>Heat transfer</span>
+					<input type="range" class="tool-conduct" min="0" max="1000" step="0.1" aria-label="Heat transfer" />
+					<span class="slider-text tool-conduct-text"></span>
+				</label>
+			</div>
+			<div class="tools-map" hidden>
+				<label class="slider">
+					<span>Rate</span>
+					<input type="range" class="tool-rate" min="0" max="3" step="0.05" />
+					<span class="slider-text tool-rate-text"></span>
+				</label>
+				<div class="tools-row tools-row-wide" style="margin-top:0.625rem">
+					<label class="check"><input type="checkbox" class="tool-enabled" />Enabled</label>
+					<div role="group" aria-label="Replace map" class="group">
+						<button type="button" class="btn tool-noise">Noise</button>
+						<button type="button" class="btn tool-flat">Flat</button>
+					</div>
+				</div>
+			</div>
+			<div class="tools-ground" hidden>
+				<div class="tools-row">
+					<div role="group" aria-label="Ground tool" class="group">
+						<button type="button" class="btn tool-hold">Hold</button>
+						<button type="button" class="btn tool-roof">Roof</button>
+					</div>
+					<button type="button" class="btn tool-patches" title="Hold all ground at patches of heat and cold">Noise</button>
+					<button type="button" class="btn tool-release">Release all</button>
+					<button type="button" class="btn tool-roofs">Remove roofs</button>
+				</div>
+				<label class="slider tool-hold-row" title="Temperature of held ground. The air never changes it">
+					<span>Hold at</span>
+					<input type="range" class="tool-hold-t" min="100" max="600" step="10" />
+					<span class="slider-text tool-hold-text"></span>
+				</label>
+				<label class="slider" title="How fast ground and air exchange heat. 0 switches the ground off">
+					<span>Exchange</span>
+					<input type="range" class="tool-soak" min="0" max="3" step="0.01" />
+					<span class="slider-text tool-soak-text"></span>
+				</label>
+				<span class="muted tool-idle">Roofs act while Day and night is on.</span>
+			</div>
+		</div>
+	</section>
+`;
+
 const INITIAL_MODES = ["pressure", "temperature", "speed"]; // of every scene that does not name its views
 const CONDUCT_RANGE = 1000;
 const conductPosition = (value) => 0.5 * CONDUCT_RANGE * (Math.log10(Math.max(0.1, Math.min(10, value))) + 1);
 const conductValue = (position) => 10 ** ((2 * position) / CONDUCT_RANGE - 1);
 
-function setupPanels() {
-	const container = $("views-container");
-	const template = $("view-template");
+/**
+ * One panel per entry of `views`, { mode, tools }: without tools a view is only watched. Without a list
+ * the views follow the scene.
+ */
+function setupPanels(container, views) {
+	const template = document.createElement("template");
+	template.innerHTML = VIEW_MARKUP;
 	const modeKeys = Object.keys(MODES);
 	const panels = [];
 
-	for (let k = 0; k < INITIAL_MODES.length; k++) {
-		const initial = INITIAL_MODES[k];
+	for (const { mode: initial, tools } of views ?? INITIAL_MODES.map((mode) => ({ mode, tools: true }))) {
 		const frag = template.content.cloneNode(true);
 		const section = frag.querySelector(".view");
 		const picker = frag.querySelector(".picker");
@@ -80,6 +166,8 @@ function setupPanels() {
 		container.appendChild(frag);
 
 		const panel = renderer.attach(canvas, initial);
+		panel.tools = tools;
+		section.querySelector(".view-footer").hidden = !tools;
 		pointer.attach(panel);
 		panels.push(panel);
 
@@ -120,7 +208,8 @@ function setupPanels() {
 			const mode = panel.mode;
 			const par = run.gas.par;
 			section.setAttribute("aria-label", MODES[mode].label);
-			const brush = pointer.brush(panel), tool = TOOLS[brush];
+			const brush = pointer.brush(panel), { builder } = pointer, building = builder !== null && builder.active;
+			const tool = building ? builder.tool : TOOLS[brush];
 			setText(hint, tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.");
 			touchSwap.hidden = !tool;
 			if (tool) {
@@ -129,10 +218,10 @@ function setupPanels() {
 				swap0.setAttribute("aria-pressed", String(!panel.swap));
 				swap1.setAttribute("aria-pressed", String(panel.swap));
 			}
-			toolsPressure.hidden = mode !== "pressure";
-			toolsTemperature.hidden = mode !== "temperature";
-			toolsMap.hidden = mode !== "friction";
-			toolsGround.hidden = mode !== "ground";
+			toolsPressure.hidden = building || mode !== "pressure";
+			toolsTemperature.hidden = building || mode !== "temperature";
+			toolsMap.hidden = building || mode !== "friction";
+			toolsGround.hidden = building || mode !== "ground";
 			roofsIdle.hidden = brush !== "roof" || par.sky;
 			if (mode === "temperature") {
 				const pos = conductPosition(par.conduct), value = String(Number(par.conduct.toPrecision(2)));
@@ -202,10 +291,11 @@ function setupPanels() {
 		run.on("hud", updateLegend);
 	}
 
+	if (views) return panels;
 	// Only scenes that differ in their views change them: a choice of view survives everything else.
 	let shown = INITIAL_MODES;
 	run.on("load", () => {
-		const wanted = SCENES[run.scene].views ?? INITIAL_MODES;
+		const wanted = run.setup.views ?? INITIAL_MODES;
 		if (wanted === shown) return;
 		shown = wanted;
 		panels.forEach((panel, k) => panel.show(wanted[k]));

@@ -29,6 +29,12 @@ class Devices {
 		this.ownerPowers = new Float64Array(0);
 	}
 
+	/** Energy counters start again, the devices stay. */
+	settle() {
+		this.used.fill(0);
+		this.remainder.fill(0);
+	}
+
 	/** Rebuild from an array or a map keyed by padded cell index. Editing is not a tick. */
 	rebuild(objects) {
 		const g = this.gas, list = [], oldCells = this.cells, oldKinds = this.kinds, oldUsed = this.used, oldRemainder = this.remainder;

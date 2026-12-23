@@ -107,23 +107,28 @@ class Gas {
 		this.reset();
 	}
 
-	/** Uniform gas at rest, no sources, flat maps. */
+	/** Empty box of uniform gas at rest: no sources, walls, roofs or devices, flat maps. */
 	reset(P = P0, T = T0) {
 		this.devices.clear();
+		for (const a of [this.fric, this.type, this.roof, this.held]) a.fill(0);
+		this.settle(P, T);
+	}
+
+	/** Start again with uniform gas at rest. What was built or painted stays, and so does held ground. */
+	settle(P, T) {
+		this.devices.settle();
 		this.n.fill(P / (R * T));
 		this.T.fill(T);
 		this.U.fill(P / R);
 		this.p.fill(P);
-		for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.drained, this.drainedU]) a.fill(0);
-		this.type.fill(0);
-		this.roof.fill(0);
-		this.held.fill(0);
-		this.ground.fill(T);
+		for (const a of [this.u, this.v, this.u1, this.v1, this.drained, this.drainedU]) a.fill(0);
+		for (let i = 0; i < this.ground.length; i++) if (!this.held[i]) this.ground[i] = T;
 		this.phase = 0.25; // around noon the heat in ground and air is at its mean for the day
 		this.markSolid();
+		this.measureGround();
 		this.pMin = this.pMax = this.pMean = P;
 		this.pDev = 0;
-		this.tMin = this.tMax = this.tMean = this.hottest = this.gMin = this.gMax = T;
+		this.tMin = this.tMax = this.tMean = this.hottest = T;
 		this.sMax = this.massIn = this.massOut = this.time = 0;
 		this.mass = this.mass0 = this.n[0] * this.N * this.N;
 	}

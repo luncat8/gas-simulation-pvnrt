@@ -6,7 +6,6 @@ const DAY_SWING = 0.35; // of the sun power: a little more than the ground moves
 const HISTORY = { mean: 0, min: 1, max: 2, pin: 3, route: 4, per: 6 };
 
 class Run {
-	scene = "noise";
 	paused = false;
 	speed = 1;
 	tracers = false;
@@ -17,11 +16,14 @@ class Run {
 	hold = 400; // K, what the ground brush sets
 	stepMs = 0;
 	seed = 100;
-	loaded = null;
+	scene = null;
+	setup = null; // what the scene returned
+	actors = null; // what is built and moves in the gas: load(setup), restart(), step(dt)
 	marks = null;
 	listeners = { load: new Set(), change: new Set(), hud: new Set() };
 
-	constructor() {
+	constructor(scenes, first) {
+		this.scenes = scenes;
 		this.gas = new Gas(64, { ...DEFAULTS });
 		this.history = new RunHistory(2 * HISTORY.per);
 		this.particles = new Particles();
@@ -35,7 +37,7 @@ class Run {
 			friction: new ColorRange(),
 			ground: new ColorRange(),
 		};
-		this.load("noise", 64);
+		this.load(first, 64);
 	}
 
 	on(event, fn) {
@@ -50,13 +52,29 @@ class Run {
 	/** (Re)build a scene. The pinned cell stays unless the scene changes. */
 	load(scene, N) {
 		if (this.gas.N !== N) this.gas = new Gas(N, this.gas.par);
-		this.scene = scene;
 		this.pinning = false;
-		const setup = loadScene(this.gas, scene);
+		const setup = (this.setup = loadScene(this.gas, scene, this.scenes));
+		if (this.actors) this.actors.load(setup);
 		this.gas.markSolid();
-		if (this.loaded !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
-		this.loaded = scene;
+		if (this.scene !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
+		this.scene = scene;
 		this.routes = (setup.routes ?? []).map((r) => new RouteMeter(r));
+		this.begin();
+		this.emit("load");
+		this.emit("change");
+	}
+
+	/** Start the scene again. One with a `start` is built by the player: its building, maps and settings stay. */
+	restart() {
+		const { start } = this.setup;
+		if (!start) return this.load(this.scene, this.gas.N);
+		this.gas.settle(start.P, start.T);
+		if (this.actors) this.actors.restart();
+		this.begin();
+		this.emit("change");
+	}
+
+	begin() {
 		this.clock.reset();
 		this.particles.reset();
 		this.remark();
@@ -64,8 +82,12 @@ class Run {
 		this.updateRanges(Infinity);
 		this.history.clear();
 		this.record();
-		this.emit("load");
-		this.emit("change");
+	}
+
+	act(actors) {
+		this.actors = actors;
+		actors.load(this.setup);
+		this.remark();
 	}
 
 	set(patch) {
@@ -164,6 +186,7 @@ class Run {
 	/** One solver tick. Also what the Step button does while paused. */
 	tick() {
 		const g = this.gas, before = g.time, start = performance.now();
+		if (this.actors) this.actors.step(TICK);
 		g.step();
 		this.stepMs += performance.now() - start;
 		const dt = g.time - before;

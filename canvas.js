@@ -7,6 +7,7 @@ class CanvasRenderer {
 		this.bufCtx = this.buffer.getContext("2d");
 		this.image = null;
 		this.pixels = null;
+		this.overlays = []; // draw(ctx, scale, dpr) in cell units, above the marks
 		this.extents = {
 			pressure: { min: 0, max: 0 },
 			temperature: { min: 0, max: 0 },
@@ -30,7 +31,7 @@ class CanvasRenderer {
 
 	/** Attach a canvas element and return its view descriptor. */
 	attach(canvas, mode) {
-		const panel = { canvas, ctx: canvas.getContext("2d", { alpha: false }), mode, tool: "hold", swap: false };
+		const panel = { canvas, ctx: canvas.getContext("2d", { alpha: false }), mode, tools: true, tool: "hold", swap: false };
 		const resize = new ResizeObserver(() => {
 			const size = Math.round(canvas.clientWidth * devicePixelRatio);
 			if (size && canvas.width !== size) canvas.width = canvas.height = size;
@@ -66,6 +67,7 @@ class CanvasRenderer {
 		ctx.fill(run.marks.sinks);
 		ctx.lineCap = "square";
 		this.outline(ctx, run.marks.outline, dpr / scale);
+		for (const draw of this.overlays) draw(ctx, scale, dpr);
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
 
 		if (run.pin) {
@@ -90,7 +92,7 @@ class CanvasRenderer {
 				const right = Math.floor(Math.max(x, fromX)) + 1, bottom = Math.floor(Math.max(y, fromY)) + 1;
 				ctx.rect(left * scale, top * scale, (right - left) * scale, (bottom - top) * scale);
 			}
-			else if (here && brush === "pressure") {
+			else if (here && (brush === "pressure" || brush === "build")) {
 				const c = Math.max(scale, 6 * dpr);
 				ctx.rect((Math.floor(x) + 0.5) * scale - c / 2, (Math.floor(y) + 0.5) * scale - c / 2, c, c);
 			} else {
