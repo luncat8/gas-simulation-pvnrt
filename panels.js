@@ -15,6 +15,9 @@ const TOOLS = {
 };
 
 const INITIAL_MODES = ["pressure", "temperature", "speed"];
+const CONDUCT_RANGE = 1000;
+const conductPosition = (value) => 0.5 * CONDUCT_RANGE * (Math.log10(Math.max(0.1, Math.min(10, value))) + 1);
+const conductValue = (position) => 10 ** ((2 * position) / CONDUCT_RANGE - 1);
 
 function setupPanels() {
 	const container = $("views-container");
@@ -33,7 +36,10 @@ function setupPanels() {
 		const swap0 = frag.querySelector(".swap-0");
 		const swap1 = frag.querySelector(".swap-1");
 		const toolsPressure = frag.querySelector(".tools-pressure");
+		const toolsTemperature = frag.querySelector(".tools-temperature");
 		const toolsMap = frag.querySelector(".tools-map");
+		const conductSlider = frag.querySelector(".tool-conduct");
+		const conductText = frag.querySelector(".tool-conduct-text");
 		const depSlider = frag.querySelector(".tool-depletion");
 		const depText = frag.querySelector(".tool-depletion-text");
 		const srcPInput = frag.querySelector(".tool-srcp");
@@ -111,8 +117,14 @@ function setupPanels() {
 				swap1.setAttribute("aria-pressed", String(panel.swap));
 			}
 			toolsPressure.hidden = mode !== "pressure";
+			toolsTemperature.hidden = mode !== "temperature";
 			toolsMap.hidden = mode !== "friction" && mode !== "heat";
-			if (mode === "pressure") {
+			if (mode === "temperature") {
+				const pos = conductPosition(par.conduct), value = String(Number(par.conduct.toPrecision(2)));
+				if (Math.abs(conductSlider.valueAsNumber - pos) > 0.05) conductSlider.value = String(pos);
+				conductSlider.setAttribute("aria-valuetext", `${value} cells squared per second`);
+				setText(conductText, `${value} cells²/s`);
+			} else if (mode === "pressure") {
 				depSlider.value = String(par.depletion);
 				setText(depText, `${+(par.depletion * 100).toFixed(2)}% / s`);
 				syncNum(srcPInput, par.srcP);
@@ -140,6 +152,7 @@ function setupPanels() {
 			updateTools();
 		});
 		depSlider.addEventListener("input", () => run.set({ depletion: depSlider.valueAsNumber }));
+		conductSlider.addEventListener("input", () => run.set({ conduct: conductValue(conductSlider.valueAsNumber) }));
 		bindNum(srcPInput, 0, () => run.gas.par.srcP, (srcP) => run.set({ srcP }));
 		bindNum(srcTInput, 50, () => run.gas.par.srcT, (srcT) => run.set({ srcT }));
 		clearBtn.addEventListener("click", () => run.clearCells());

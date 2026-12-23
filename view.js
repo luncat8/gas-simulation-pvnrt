@@ -108,12 +108,11 @@ function paintField(mode, g, range, px, seen) {
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
-	const { N, W, n, type, fric } = g, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
-	const wall = only === ALL ? Infinity : g.wall; // the maps show their walls as values
+	const { N, W, n, type, solid } = g, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
-			if (fric[i] >= wall) {
+			if (type[i] === SOLID || (only !== ALL && solid[i])) {
 				px[o++] = WALL_COLOR;
 				continue;
 			}
@@ -129,11 +128,11 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 }
 
 function paintSpeed(g, hi, px, seen) {
-	const { N, W, n, u, v, fric, wall } = g, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
+	const { N, W, n, u, v, solid } = g, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
-			if (fric[i] >= wall) {
+			if (solid[i]) {
 				px[o++] = WALL_COLOR;
 				continue;
 			}
@@ -150,11 +149,11 @@ function paintSpeed(g, hi, px, seen) {
 
 /** Hue is the heading: 0 = right, 90 = up, 180 = left, 270 = down. Below 5% of top speed it fades to black. */
 function paintDirection(g, hi, px) {
-	const { N, W, u, v, fric, wall } = g, lut = TABLES.direction;
+	const { N, W, u, v, solid } = g, lut = TABLES.direction;
 	const turn = HUES / (2 * Math.PI), top = SHADES - 1, k = (0.5 * top) / (0.05 * hi);
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
-			if (fric[i] >= wall) {
+			if (solid[i]) {
 				px[o++] = WALL_COLOR;
 				continue;
 			}

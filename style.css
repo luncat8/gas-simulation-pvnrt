@@ -145,6 +145,11 @@ table {
 	font-variant-numeric: tabular-nums;
 }
 
+.tool-conduct-text {
+	width: 6rem;
+	white-space: nowrap;
+}
+
 .num-label {
 	display: flex;
 	align-items: center;

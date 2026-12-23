@@ -23,6 +23,8 @@ const T0 = 300; // K
 const T_MIN = 50; // K. Cooling stops here: a real gas would liquefy and PV = nRT would not hold
 const SOURCE = 1;
 const SINK = 2;
+const SOLID = 3;
+const AIR = 4;
 const BRUSH = 5; // brush radius, cells
 const WALL = 2000; // 1/s of friction, times the rate: a cell this rough is a solid wall
 // The friction brush may not paint stronger acceleration than this. It is as strong as the map's
@@ -38,7 +40,8 @@ const DRAG = 0.5; // 1/s, background drag so sloshing in a closed box dies out
 const VISCOSITY = 0.5; // cells^2/s
 const SHEAR = 0.35; // extra viscosity where velocity changes sharply (shocks, jets)
 const BULK = 0.03; // damping of compression waves
-const CONDUCTION = 0.1; // heat diffusion, cells^2/s
+const WALL_CONDUCTION = 0.1; // heat transfer through a wall face, independent of gas mixing
+const CV = 2.5 * R; // J/(mol K), two-atom gas
 const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
 
 // Momentum off: the pressure gradient alone sets the velocity, as in gas seeping through a porous
@@ -89,20 +92,24 @@ class Gas {
 		this.gy = f();
 		this.fric = f(); // friction map, 1/s, negative accelerates
 		this.heat = f(); // heater/cooler map, K/s
-		this.type = new Uint8Array(this.W * this.W); // 0 | SOURCE | SINK
+		this.type = new Uint8Array(this.W * this.W); // 0 | SOURCE | SINK | SOLID | AIR
+		this.solid = new Uint8Array(this.W * this.W);
 		this.drained = f(); // mol each sink cell has swallowed; whoever reads it zeroes it
 		this.drainedU = f(); // and the heat that came with it, so drainedU/drained is its temperature
+		this.devices = new Devices(this);
 		this.reset();
 	}
 
 	/** Uniform gas at rest, no sources, flat maps. */
 	reset(P = P0, T = T0) {
+		this.devices.clear();
 		this.n.fill(P / (R * T));
 		this.T.fill(T);
 		this.U.fill(P / R);
 		this.p.fill(P);
 		for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.heat, this.drained, this.drainedU]) a.fill(0);
 		this.type.fill(0);
+		this.markSolid();
 		this.pMin = this.pMax = this.pMean = P;
 		this.pDev = 0;
 		this.tMin = this.tMax = this.tMean = this.hottest = T;
@@ -116,10 +123,17 @@ class Gas {
 		return fricOn && fricRate > 0 ? WALL / fricRate : Infinity;
 	}
 
+	/** Derived walls, including the ghost rim; called after edits and before every tick. */
+	markSolid() {
+		const { solid, type, fric, wall } = this;
+		for (let i = 0; i < solid.length; i++) solid[i] = type[i] === SOLID || fric[i] >= wall ? 1 : 0;
+	}
+
 	/** Advance one tick. Allocates nothing. */
 	step() {
+		this.markSolid();
 		// Stability depends on temperature only, never on pressure: c2 is the speed of sound squared.
-		const c2 = R * Math.max(this.hottest, this.par.srcT), { momentum } = this.par;
+		const c2 = R * Math.max(this.hottest, this.par.srcT, this.par.airT, this.devices.hot), { momentum } = this.par;
 		const longest = momentum ? CFL / Math.sqrt(c2) : (SPREAD * SLOWDOWN * OPEN) / c2;
 		const sub = Math.min(MAX_SUB, Math.ceil(TICK / longest));
 		// Without momentum the limit on each face takes over from here, so time need not slow down.
@@ -128,6 +142,7 @@ class Gas {
 			this.outflow();
 			this.flux(this.u, this.fx, this.gx, 1);
 			this.flux(this.v, this.fy, this.gy, this.W);
+			this.devices.heat();
 			this.cells();
 			if (momentum) {
 				this.velocity(this.u, this.v, this.u1, 1, this.W);
@@ -142,19 +157,24 @@ class Gas {
 			t = this.v;
 			this.v = this.v1;
 			this.v1 = t;
+			this.devices.blow();
 		}
 		this.sub = sub;
 		this.time += sub * this.dt;
 	}
 
-	// Pass 1: volume fraction leaving each cell. Sources are reservoirs and never run dry.
+	// Pass 1: volume fraction leaving each cell. Sources and outdoor air are reservoirs.
 	outflow() {
-		const { N, W, u, v, out, type, dt } = this;
+		const { N, W, u, v, out, type, solid, dt } = this;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				const r = u[i], l = u[i - 1], b = v[i], t = v[i - W];
-				out[i] = type[i] === SOURCE ? 0
-					: dt * (((r > 0 ? r : 0) - (l < 0 ? l : 0)) + ((b > 0 ? b : 0) - (t < 0 ? t : 0)));
+				if (solid[i] || type[i] === SOURCE || type[i] === AIR) {
+					out[i] = 0;
+					continue;
+				}
+				const r = i === e - 1 || solid[i + 1] ? 0 : u[i], l = i === e - N || solid[i - 1] ? 0 : u[i - 1];
+				const b = y === N || solid[i + W] ? 0 : v[i], t = y === 1 || solid[i - W] ? 0 : v[i - W];
+				out[i] = dt * (((r > 0 ? r : 0) - (l < 0 ? l : 0)) + ((b > 0 ? b : 0) - (t < 0 ? t : 0)));
 			}
 	}
 
@@ -162,10 +182,20 @@ class Gas {
 	// The upstream cell pays, so what leaves one cell enters the next and nothing is lost. Second order
 	// (van Leer limiter) to keep temperature fronts sharp; at least 10% stays, so n cannot go negative.
 	flux(vel, f, g, s) {
-		const { N, W, n, T, out, dt } = this;
-		const cond = CONDUCTION * dt;
+		const { N, W, n, T, out, solid, par, dt } = this;
+		const cond = Math.max(0, Math.min(par.conduct, 0.2 / dt)) * dt, wallCond = WALL_CONDUCTION * dt;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				const edge = s === 1 ? i === e - 1 : y === N, j = i + s;
+				if (edge) {
+					f[i] = g[i] = 0;
+					continue;
+				}
+				if (solid[i] || solid[j]) {
+					f[i] = 0;
+					g[i] = wallCond * (n[i] < n[j] ? n[i] : n[j]) * (T[i] - T[j]);
+					continue;
+				}
 				const a = vel[i], fwd = a >= 0;
 				const d = fwd ? i : i + s; // donor
 				const q = fwd ? i + s : i; // receiver
@@ -183,11 +213,12 @@ class Gas {
 	// Pass 3: apply fluxes, depletion, heaters, sources and sinks. T = U/n is the mass-weighted mix.
 	// Walls take part in all of it but are left out of the statistics.
 	cells() {
-		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, fric, heat, type, drained, drainedU, par, dt, wall } = this;
+		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, solid, heat, type, drained, drainedU, par, dt } = this;
 		const keep = Math.exp(-par.depletion * dt);
 		const q = par.heatOn ? par.heatRate * dt : 0;
 		const srcU = par.srcP / R, damp = par.momentum ? BULK / dt : 0; // no inertia, no waves to damp
 		const srcN = Math.fround(srcU / par.srcT); // as stored, or the mass balance would slowly drift
+		const airU = Math.fround(par.airP / R), airN = Math.fround(airU / par.airT);
 		let pLo = Infinity, pHi = 0, tLo = Infinity, tHi = 0, hot = 0, s2 = 0, mass = 0, add = 0, lost = 0;
 		let free = 0, sumN = 0, sumP = 0, sumP2 = 0;
 		for (let y = 1; y <= N; y++)
@@ -204,7 +235,7 @@ class Gas {
 					if (h < m * T_MIN) h = m * T_MIN;
 					if (m < EMPTY) m = h = 0;
 					stress = m * damp * ((ur - ul) + (vb - vt));
-					if (fric[i] < wall) {
+					if (!solid[i]) {
 						const P = R * h;
 						if (P < pLo) pLo = P;
 						if (P > pHi) pHi = P;
@@ -217,20 +248,27 @@ class Gas {
 					add += srcN - m;
 					m = srcN;
 					h = srcU;
-				} else {
+				} else if (k === AIR) {
+					add += airN - m;
+					m = airN;
+					h = airU;
+				} else if (k === SOLID) {
+					if (h < m * T_MIN) h = m * T_MIN;
+					if (m < EMPTY) m = h = 0;
+				} else if (k === SINK) {
 					lost += m;
 					drained[i] += m;
 					drainedU[i] += h;
 					m = h = 0;
 				}
-				const t = m > 0 ? h / m : 0;
+				const t = k === AIR ? par.airT : m > 0 ? h / m : 0;
 				n[i] = m;
 				U[i] = h;
 				T[i] = t;
 				p[i] = R * h - stress;
 				mass += m;
 				if (t > hot) hot = t;
-				if (m > OCCUPIED && fric[i] < wall) {
+				if (m > OCCUPIED && !solid[i]) {
 					if (t < tLo) tLo = t;
 					if (t > tHi) tHi = t;
 					const a = ur + ul, b = vb + vt, w = a * a + b * b;
@@ -263,13 +301,13 @@ class Gas {
 	// up. Viscosity is isotropic instead of upwind per axis: that is what keeps round jets round.
 	// Faces of a wall never move, so nothing gets through it.
 	velocity(a, c, next, s, t) {
-		const { N, W, n, p, fric, par, dt, wall } = this;
+		const { N, W, n, p, fric, solid, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, half = 0.5 * dt, ib = 1 / (BOOST * BOOST);
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
-				if (fric[i] >= wall || fric[j] >= wall) {
+				if (solid[i] || solid[j]) {
 					next[i] = 0;
 					continue;
 				}
@@ -277,8 +315,10 @@ class Gas {
 				const c0 = c[i], c1 = c[j], c2 = c[i - t], c3 = c[j - t];
 				const cr = 0.25 * ((c0 + c1) + (c2 + c3)), v2 = a0 * a0 + cr * cr;
 
-				const push = mid * (p[i] - p[j]) + ISO * ((p[i - t] - p[j - t]) + (p[i + t] - p[j + t]));
-				const inertia = mid * (n[i] + n[j]) + ISO * ((n[i - t] + n[j - t]) + (n[i + t] + n[j + t]));
+				const lo = solid[i - t] | solid[j - t], hi = solid[i + t] | solid[j + t];
+				const p0 = p[i] - p[j], n0 = n[i] + n[j];
+				const push = mid * p0 + ISO * ((lo ? p0 : p[i - t] - p[j - t]) + (hi ? p0 : p[i + t] - p[j + t]));
+				const inertia = mid * n0 + ISO * ((lo ? n0 : n[i - t] + n[j - t]) + (hi ? n0 : n[i + t] + n[j + t]));
 
 				const d1 = a0 - am, d2 = ap - a0, d3 = a0 - tm, d4 = tp - a0;
 				const d5 = (c1 - c0) + (c3 - c2), d6 = (c0 - c2) + (c1 - c3);
@@ -299,21 +339,23 @@ class Gas {
 
 	// Pass 4 without momentum: every face moves at the speed where push and resistance balance.
 	seep(next, s, t) {
-		const { N, W, n, p, fric, par, dt, wall } = this;
+		const { N, W, n, p, fric, solid, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, least = dt / SPREAD_MAX;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
-				if (fric[i] >= wall || fric[j] >= wall) {
+				if (solid[i] || solid[j]) {
 					next[i] = 0;
 					continue;
 				}
-				const push = mid * (p[i] - p[j]) + ISO * ((p[i - t] - p[j - t]) + (p[i + t] - p[j + t]));
-				const inertia = mid * (n[i] + n[j]) + ISO * ((n[i - t] + n[j - t]) + (n[i + t] + n[j + t]));
+				const lo = solid[i - t] | solid[j - t], hi = solid[i + t] | solid[j + t];
+				const p0 = p[i] - p[j], n0 = n[i] + n[j], sum = p[i] + p[j];
+				const push = mid * p0 + ISO * ((lo ? p0 : p[i - t] - p[j - t]) + (hi ? p0 : p[i + t] - p[j + t]));
+				const inertia = mid * n0 + ISO * ((lo ? n0 : n[i - t] + n[j - t]) + (hi ? n0 : n[i + t] + n[j + t]));
 				const resist = 0.5 * SLOWDOWN * (OPEN + kf * (fric[i] + fric[j])) * inertia;
 				// P/n is the speed of sound squared, so this floor caps the diffusion per substep.
-				const total = mid * (p[i] + p[j]) + ISO * ((p[i - t] + p[j - t]) + (p[i + t] + p[j + t]));
+				const total = mid * sum + ISO * ((lo ? sum : p[i - t] + p[j - t]) + (hi ? sum : p[i + t] + p[j + t]));
 				const floor = 0.5 * least * total;
 				next[i] = push / ((resist > floor ? resist : floor) + EMPTY);
 			}
@@ -325,6 +367,7 @@ class Gas {
 		const { N } = this;
 		for (let k = 1; k <= N; k++) {
 			next[N * s + k * t] = 0;
+			next[k * t] = 0;
 			next[k * s] = next[k * s + t];
 			next[k * s + (N + 1) * t] = next[k * s + N * t];
 		}
@@ -342,11 +385,17 @@ class Gas {
 
 	// ---- editing, called between ticks. x, y are in cells from the top left corner ----
 
+	clearCells() {
+		for (let i = 0; i < this.type.length; i++) if (this.type[i] === SOURCE || this.type[i] === SINK) this.type[i] = 0;
+		this.markSolid();
+	}
+
 	/** Add dT kelvin to the gas under the brush. */
 	heatBrush(x, y, dT) {
-		const { n, T, U } = this;
+		this.markSolid();
+		const { n, T, U, solid, type } = this;
 		this.brush(x, y, (i, w) => {
-			if (n[i] <= 0) return;
+			if (n[i] <= 0 || solid[i] || type[i] === AIR) return;
 			const t = Math.max(T_MIN, T[i] + dT * w);
 			T[i] = t;
 			U[i] = n[i] * t;

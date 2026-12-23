@@ -5,7 +5,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { load } = require("../experiments/load.js");
 
-const { Gas, MIN_FRICTION, R, SINK, SOURCE, T_MIN, TICK, DEFAULTS, loadScene, SCENES } = load("root");
+const { Gas, MIN_FRICTION, R, SINK, SOURCE, SOLID, AIR, WALL, T_MIN, TICK, DEFAULTS, loadScene, SCENES } = load("root");
 
 const scenes = Object.keys(SCENES);
 const cases = scenes.flatMap((id) => [true, false].map((momentum) => ({ id, momentum })));
@@ -279,5 +279,205 @@ describe("maze", () => {
 			for (const other of routes.filter((r) => r.source !== source))
 				for (const i of [...other.source, ...other.sink]) assert.ok(!reach.has(i));
 		}
+	});
+});
+
+function index(g, x, y) { return (y + 1) * g.W + x + 1; }
+
+function rebaseMass(g) {
+	g.mass = g.mass0 = total(g, g.n);
+	g.massIn = g.massOut = 0;
+}
+
+function room(g, x0, y0, x1, y1) {
+	for (let x = x0; x <= x1; x++) {
+		g.type[index(g, x, y0)] = SOLID;
+		g.type[index(g, x, y1)] = SOLID;
+	}
+	for (let y = y0; y <= y1; y++) {
+		g.type[index(g, x0, y)] = SOLID;
+		g.type[index(g, x1, y)] = SOLID;
+	}
+}
+
+function airRing(g) {
+	for (let k = 0; k < g.N; k++) {
+		g.type[index(g, k, 0)] = AIR;
+		g.type[index(g, k, g.N - 1)] = AIR;
+		g.type[index(g, 0, k)] = AIR;
+		g.type[index(g, g.N - 1, k)] = AIR;
+	}
+}
+
+describe("solid walls and outdoor air", () => {
+	it("derives walls from explicit cells and friction, including while edits are paused", () => {
+		const g = closedBox(true, 16), i = index(g, 5, 5), j = index(g, 6, 5);
+		g.type[i] = SOLID;
+		g.fric[j] = WALL;
+		g.markSolid();
+		assert.equal(g.solid[i], 1);
+		assert.equal(g.solid[j], 1);
+		g.par.fricOn = false;
+		g.markSolid();
+		assert.equal(g.solid[i], 1);
+		assert.equal(g.solid[j], 0);
+		g.par.fricOn = true;
+		g.par.fricRate = 0;
+		g.markSolid();
+		assert.equal(g.solid[j], 0);
+	});
+
+	for (const momentum of [true, false]) {
+		it(`holds double pressure in a closed room for 60 s, momentum ${momentum}`, () => {
+			const g = closedBox(momentum, 16);
+			room(g, 3, 3, 12, 12);
+			const inside = [];
+			for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) {
+				const i = index(g, x, y);
+				inside.push(i);
+				g.n[i] *= 2;
+				g.U[i] *= 2;
+			}
+			rebaseMass(g);
+			const before = total(g, g.U, inside);
+			run(g, 60);
+			assert.ok(Math.abs(total(g, g.U, inside) / before - 1) < 1e-6);
+			assert.ok(g.sMax < 0.001);
+			assert.ok(massError(g) < 1e-6);
+		});
+
+		it(`does not make a draft beside uneven trapped gas, momentum ${momentum}`, () => {
+			const g = closedBox(momentum, 16);
+			for (let x = 1; x < 15; x++) {
+				const i = index(g, x, 8), scale = x % 2 ? 0.5 : 2;
+				g.type[i] = SOLID;
+				g.n[i] *= scale;
+				g.U[i] *= scale;
+				g.p[i] = R * g.U[i];
+			}
+			rebaseMass(g);
+			run(g, 60);
+			assert.ok(g.sMax < 0.001, `speed ${g.sMax}`);
+		});
+	}
+
+	it("blocks a freshly painted face before stale velocity can carry gas through it", () => {
+		const g = closedBox(true, 16), i = index(g, 7, 8);
+		g.u[i] = 20;
+		g.type[i] = SOLID;
+		g.markSolid();
+		const before = g.n[i];
+		g.step();
+		assert.equal(g.n[i], before);
+		assert.equal(g.u[i], 0);
+	});
+
+	it("keeps trapped gas through depletion and returns it when a wall is removed", () => {
+		const g = new Gas(16, { ...DEFAULTS, depletion: 0.2 }), i = index(g, 8, 8);
+		g.type[i] = SOLID;
+		const before = g.n[i];
+		run(g, 2);
+		assert.equal(g.n[i], before);
+		g.type[i] = 0;
+		g.markSolid();
+		assert.equal(g.n[i], before);
+		assert.equal(g.solid[i], 0);
+	});
+
+	it("conserves mass while a door toggles ten times per second between rooms at 3:1", () => {
+		const g = closedBox(true, 16);
+		for (let y = 1; y < 15; y++) g.type[index(g, 8, y)] = SOLID;
+		const door = index(g, 8, 8);
+		for (let y = 1; y < 15; y++) for (let x = 1; x < 8; x++) {
+			const i = index(g, x, y);
+			g.n[i] *= 3;
+			g.U[i] *= 3;
+		}
+		rebaseMass(g);
+		for (let k = 0; k < 600; k++) {
+			if (k % 6 === 0) g.type[door] = g.type[door] === SOLID ? 0 : SOLID;
+			g.step();
+		}
+		for (const i of cells(g)) for (const a of [g.n, g.U, g.T, g.u, g.v]) assert.ok(Number.isFinite(a[i]));
+		assert.ok(massError(g) < 1e-6);
+	});
+
+	it("keeps outdoor air pinned and accounts for gas pushed into the ring", () => {
+		const g = new Gas(16, { ...DEFAULTS, depletion: 0, airT: 270 });
+		g.reset(101.3, 270);
+		airRing(g);
+		g.devices.rebuild([{ kind: "blower", cell: index(g, 13, 8), angle: 0, speed: 10, power: 100 }]);
+		run(g, 10);
+		for (let k = 0; k < g.N; k++) {
+			for (const i of [index(g, k, 0), index(g, k, g.N - 1), index(g, 0, k), index(g, g.N - 1, k)]) {
+				assert.equal(g.T[i], 270);
+				near(R * g.U[i], 101.3, 4);
+			}
+		}
+		assert.ok(Math.abs(g.massIn) > 1e-6);
+		assert.ok(massError(g) < 1e-6);
+	});
+
+	it("stays at rest when the air ring matches the gas", () => {
+		const g = new Gas(16, { ...DEFAULTS, depletion: 0, airT: 270 });
+		g.reset(101.3, 270);
+		airRing(g);
+		run(g, 10);
+		assert.ok(g.sMax < 0.001);
+		assert.equal(g.massIn, 0);
+	});
+
+	it("protects walls and air from the heat brush and source/sink clearing", () => {
+		const g = closedBox(true, 16), wall = index(g, 5, 5), air = index(g, 10, 10), source = index(g, 2, 2), sink = index(g, 13, 13);
+		g.type[wall] = SOLID;
+		g.type[air] = AIR;
+		g.type[source] = SOURCE;
+		g.type[sink] = SINK;
+		g.heatBrush(5.5, 5.5, 100);
+		g.heatBrush(10.5, 10.5, 100);
+		assert.equal(g.T[wall], 300);
+		assert.equal(g.T[air], 300);
+		g.clearCells();
+		assert.equal(g.type[wall], SOLID);
+		assert.equal(g.type[air], AIR);
+		assert.equal(g.type[source], 0);
+		assert.equal(g.type[sink], 0);
+	});
+});
+
+describe("heat transfer", () => {
+	for (const conduct of [0.1, 3, 10, 1000]) for (const temperature of [100, 300]) for (const momentum of [true, false]) {
+		it(`stays bounded and conserves heat at ${conduct}, ${temperature} K, momentum ${momentum}`, () => {
+			const g = new Gas(16, { ...DEFAULTS, momentum, depletion: 0, conduct, airT: temperature, srcT: temperature });
+			g.reset(101.3, temperature);
+			for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+				const i = index(g, x, y), t = x < 8 ? temperature - 30 : temperature + 30;
+				g.T[i] = t;
+				g.U[i] = g.n[i] * t;
+				g.p[i] = R * g.U[i];
+			}
+			const before = total(g, g.U);
+			run(g, 3);
+			for (const i of cells(g)) assert.ok(g.T[i] >= temperature - 30 - 1e-3 && g.T[i] <= temperature + 30 + 1e-3);
+			assert.ok(Math.abs(total(g, g.U) / before - 1) < 1e-6);
+		});
+	}
+
+	it("keeps wall conduction independent of the gas setting", () => {
+		const values = [0.1, 10].map((conduct) => {
+			const g = closedBox(true, 8);
+			g.par.conduct = conduct;
+			for (let y = 0; y < 8; y++) g.type[index(g, 4, y)] = SOLID;
+			for (let y = 0; y < 8; y++) for (let x = 0; x < 4; x++) {
+				const i = index(g, x, y);
+				g.T[i] = 400;
+				g.U[i] = g.n[i] * 400;
+			}
+			g.markSolid();
+			g.dt = TICK;
+			g.flux(g.u, g.fx, g.gx, 1);
+			return g.gx[index(g, 3, 4)];
+		});
+		assert.ok(Math.abs(values[0] - values[1]) < 1e-5);
 	});
 });

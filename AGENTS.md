@@ -53,8 +53,9 @@ getObj().data().action()
 
 - keep this map updated when ownership changes:
 	main.js — owns boot/wiring. edit for load order, boot, wiring.
+	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	ui.js — owns <ui concern>. edit for <ui changes>.
-	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; bench.js: rounds and logs; compare.js: diff of two logs.
+	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
 - moves are pure moves: contiguous ranges, snap to enclosing declarations, no behavior change.
@@ -136,8 +137,8 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-port of prototype/c56om to the repo root per 0.2.0-plan.md. the solver stays bit-exact: `node experiments/bench.js c56om root`, then compare.js, all hashes equal.
-prototype/c56om is the reference: no changes there without a new baseline log.
+the root is the live implementation; `experiments/logs/root.log` is the solver baseline. Run `node experiments/bench.js root` to renew it when a plan calls for a change in existing scenes.
+`prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 

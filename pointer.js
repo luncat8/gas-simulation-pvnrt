@@ -88,10 +88,11 @@ class Pointer {
 				const cx = Math.floor(s.lastX + (dx * k) / steps), cy = Math.floor(s.lastY + (dy * k) / steps);
 				for (let y = Math.max(0, cy - reach); y <= Math.min(g.N - 1, cy + reach); y++)
 					for (let x = Math.max(0, cx - reach); x <= Math.min(g.N - 1, cx + reach); x++) {
-						const i = (y + 1) * g.W + x + 1;
-						if (s.put || g.type[i] === erase) g.type[i] = s.put;
+						const i = (y + 1) * g.W + x + 1, k = g.type[i];
+						if (s.put ? k === 0 || k === SOURCE || k === SINK : k === erase) g.type[i] = s.put;
 					}
 			}
+			g.markSolid();
 			run.remark();
 		} else if (STRENGTH[mode]) {
 			const stamps = Math.ceil(Math.hypot(dx, dy) / (BRUSH / 2)) || 1;

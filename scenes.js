@@ -10,6 +10,9 @@ const DEFAULTS = {
 	fricRate: 1,
 	heatOn: true,
 	heatRate: 1,
+	conduct: 0.1,
+	airP: P0,
+	airT: 270,
 };
 
 const FRICTION_NOISE = { amp: 5, bias: 2 }; // 1/s, so roughly a third of the map accelerates

@@ -22,6 +22,7 @@ function startLoop(views) {
 		const ticks = run.paused ? 0 : run.clock.advance(dt, run.speed, STEP_BUDGET, doTick, nowFn);
 		const t1 = performance.now();
 		run.updateRanges(dt);
+		g.markSolid();
 		for (let k = 0; k < views.length; k++) renderer.draw(views[k]);
 		perf.record({
 			interval,

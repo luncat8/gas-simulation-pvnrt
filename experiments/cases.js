@@ -5,10 +5,11 @@ const { createHash } = require("crypto");
 const v8 = require("v8");
 const vm = require("vm");
 const { load } = require("./load.js");
+const { house64 } = require("./house.js");
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
-const { Gas, SOURCE, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter } = load(process.argv[2]);
+const { Gas, SOURCE, SOLID, AIR, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter } = load(process.argv[2]);
 
 // Ticks are fixed, not timed, so that every target passes through the same states.
 const GRIDS = [
@@ -60,17 +61,30 @@ function benchSolver(id, { N, settle, block }, momentum) {
 	report(`${key}_tick_ms`, fastest(() => ticks(gas, block)) / block);
 }
 
-function benchAllocation(momentum) {
-	const gas = scene("noise", 64, momentum), count = 100;
-	ticks(gas, 500);
-	let least = Infinity; // steady state: code that is not yet optimised boxes its floats
+function heapNumbers(run, count) {
+	let least = Infinity;
 	for (let k = 0; k < 8; k++) {
 		gc();
 		const before = process.memoryUsage().heapUsed;
-		ticks(gas, count);
+		run();
 		least = Math.min(least, process.memoryUsage().heapUsed - before);
 	}
-	report(`step_${momentum ? "momentum" : "seep"}_heap_numbers`, Math.round(least / count / HEAP_NUMBER));
+	return Math.round(least / count / HEAP_NUMBER);
+}
+
+function benchAllocation(momentum) {
+	const gas = scene("noise", 64, momentum), count = 100;
+	ticks(gas, 500);
+	report(`step_${momentum ? "momentum" : "seep"}_heap_numbers`, heapNumbers(() => ticks(gas, count), count));
+}
+
+function benchHouse() {
+	const gas = house64(new Gas(64, { ...DEFAULTS }), SOLID, AIR), count = 100;
+	ticks(gas, 300);
+	report("house_64_state_hash", hash(gas.n, gas.U, gas.u, gas.v));
+	report("house_64_devices_hash", hash(gas.devices.used));
+	report("house_64_tick_ms", fastest(() => ticks(gas, 30)) / 30);
+	report("house_64_heap_numbers", heapNumbers(() => ticks(gas, count), count));
 }
 
 function benchTracers() {
@@ -170,3 +184,4 @@ benchPaint();
 benchBrush();
 benchHistory();
 benchRoutes();
+if (process.argv[2] === "root") benchHouse();

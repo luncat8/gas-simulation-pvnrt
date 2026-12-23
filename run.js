@@ -52,6 +52,7 @@ class Run {
 		this.scene = scene;
 		this.pinning = false;
 		const setup = loadScene(this.gas, scene);
+		this.gas.markSolid();
 		if (this.loaded !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
 		this.loaded = scene;
 		this.routes = (setup.routes ?? []).map((r) => new RouteMeter(r));
@@ -68,6 +69,7 @@ class Run {
 
 	set(patch) {
 		Object.assign(this.gas.par, patch);
+		if ("fricOn" in patch || "fricRate" in patch) this.gas.markSolid();
 		this.emit("change");
 	}
 
@@ -93,11 +95,12 @@ class Run {
 		const map = this.gas[name], { amp, bias } = name === "fric" ? FRICTION_NOISE : HEAT_NOISE;
 		if (kind === "flat") map.fill(0);
 		else noise(map, this.gas.N, this.seed++, amp, bias);
+		if (name === "fric") this.gas.markSolid();
 		this.measureMaps();
 	}
 
 	clearCells() {
-		this.gas.type.fill(0);
+		this.gas.clearCells();
 		this.remark();
 	}
 
