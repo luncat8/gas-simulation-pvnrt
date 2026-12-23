@@ -1,0 +1,84 @@
+/* owns: layout of build.html: palette, large view, small views
+   edit for: column widths, breakpoints of the building page */
+
+.plot {
+	display: grid;
+	gap: 1.25rem 1.5rem;
+}
+
+.palette {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 1rem;
+}
+
+.tools {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem;
+}
+
+.object-card {
+	min-height: 7.5rem;
+}
+
+.readout {
+	font-variant-numeric: tabular-nums;
+}
+
+.view-watch {
+	display: grid;
+	min-width: 0;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 1.25rem 1.5rem;
+	align-content: start;
+}
+
+.view-build {
+	min-width: 0;
+}
+
+@media (max-width: 40rem) {
+	.view-watch {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (min-width: 64rem) {
+	/* The large view and its tools fit the height of the window, the small ones share that height. */
+	.plot {
+		--large: max(24rem, min(100vw - 40rem, 100dvh - 17rem));
+		grid-template-columns: 15rem var(--large) minmax(14rem, calc((var(--large) - 1rem) / 2));
+		justify-content: center;
+	}
+	.tools {
+		display: grid;
+		grid-template-columns: repeat(2, 1fr);
+	}
+	.view-watch {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+.view-build .view-footer {
+	min-height: 0;
+}
+
+/* Room for the name of the field beside the legend, down to 14rem. */
+.view-watch .view-head {
+	gap: 0.5rem;
+}
+
+.view-watch .legend {
+	min-width: 0;
+	grid-template-columns: auto minmax(2rem, 9rem) auto;
+}
+
+.view-watch .legend-hi {
+	min-width: 0;
+}
+
+.view-watch .picker {
+	flex-shrink: 0;
+}

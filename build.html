@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>Build a house in the gas</title>
+		<link rel="stylesheet" href="style.css" />
+		<link rel="stylesheet" href="build.css" />
+	</head>
+	<body>
+		<main class="app">
+			<header class="header">
+				<h1>Build a house in the gas</h1>
+				<div role="group" aria-label="Plot" class="group" id="scene-group"></div>
+				<div role="group" aria-label="Playback" class="group">
+					<button type="button" class="btn" id="run-pause">Pause</button>
+					<button type="button" class="btn" id="run-step" disabled>Step</button>
+					<button type="button" class="btn" id="run-restart" title="Gas, ground and time of day start again. The house stays">Restart</button>
+				</div>
+				<div role="group" aria-label="Speed" class="group" id="speed-group"></div>
+				<span class="check-with-note">
+					<label class="check">
+						<input type="checkbox" id="opt-tracers" />
+						Flow tracers
+					</label>
+					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
+				</span>
+				<span class="check-with-note">
+					<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs and held ground keep them away">
+						<input type="checkbox" id="opt-sky" />
+						Day and night
+					</label>
+					<span class="check-note" id="sky-time" hidden></span>
+				</span>
+			</header>
+
+			<section class="outdoors" id="outdoors" aria-label="Outdoors" hidden></section>
+
+			<div class="plot">
+				<section class="palette" aria-label="Building">
+					<div role="group" aria-label="Tool" class="tools" id="tool-group"></div>
+					<div class="card object-card">
+						<p class="muted" id="object-none">Click a door, heater or blower to see its settings.</p>
+						<div id="object" hidden>
+							<div class="card-head">
+								<h2 id="object-title"></h2>
+								<span class="muted readout" id="object-used"></span>
+							</div>
+							<label class="check" id="object-opened" title="Keep the door open. Creatures open it for themselves anyway"><input type="checkbox" id="door-opened" />opened</label>
+						</div>
+					</div>
+					<div class="card" id="house-settings">
+						<div class="card-head">
+							<h2>House</h2>
+							<span class="muted readout">uses <span id="house-used"></span></span>
+						</div>
+					</div>
+				</section>
+				<div class="view-build" id="view-build"></div>
+				<div class="view-watch" id="view-watch"></div>
+			</div>
+
+			<footer class="status">
+				<p id="status-probe">Point at a view to read a cell.</p>
+				<p id="status-mass"></p>
+			</footer>
+		</main>
+
+		<script src="gas.js"></script>
+		<script src="devices.js"></script>
+		<script src="scenes.js"></script>
+		<script src="house-scenes.js"></script>
+		<script src="creatures.js"></script>
+		<script src="house.js"></script>
+		<script src="particles.js"></script>
+		<script src="view.js"></script>
+		<script src="house-view.js"></script>
+		<script src="history.js"></script>
+		<script src="perf.js"></script>
+		<script src="run.js"></script>
+		<script src="pointer.js"></script>
+		<script src="canvas.js"></script>
+		<script src="loop.js"></script>
+		<script src="controls.js"></script>
+		<script src="panels.js"></script>
+		<script src="playback.js"></script>
+		<script src="outdoors.js"></script>
+		<script src="palette.js"></script>
+		<script src="status.js"></script>
+		<script src="build.js"></script>
+	</body>
+</html>
