@@ -15,6 +15,9 @@
 - Momentum off: `D * dt` per face is calm up to 0.27 and flickers from 0.28 (mean ripple 0.0004 to 0.018). Linear theory says 0.37; steep density fronts carry up to twice the gas. It shows in the first ticks at the pressure front, so a test that skips the start misses it.
 - A cap must average the same cells as the term it limits. A cap from the two cells at the face let single cells jump by 3 times their pressure.
 - Momentum off drifts by about 1.5e-9 of the heat per substep: float32 rounding of tiny fluxes. In float64 it is 1e-14, so it is not a leak.
+- Beside a wall the 9-point pressure gradient reads the gas trapped in the wall. Its pressure never evens out, so gas at rest gets a draft along the wall that never stops (13.6 cells/s after 60 s). Planned fix: 0.3.0-plan.md.
+- Friction just below `WALL` is not a wall: a room at double pressure behind 1999 1/s is empty of its excess within a minute, at 2000 it loses nothing.
+- Still gas hardly conducts heat: one heater cell held at 350 K warms a closed 16x16 room by 3 K per minute. Flow or a higher `CONDUCTION` is needed; it is stable up to `0.25 / dt`.
 
 ## Browser globals
 
