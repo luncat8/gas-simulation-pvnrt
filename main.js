@@ -8,6 +8,7 @@ const perf = new PerfMeter();
 const pointer = new Pointer();
 const renderer = new CanvasRenderer();
 const views = setupPanels();
+setupPlayback();
 setupHeader();
 setupOutdoors();
 setupInsights();
