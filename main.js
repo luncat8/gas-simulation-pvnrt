@@ -9,6 +9,7 @@ const pointer = new Pointer();
 const renderer = new CanvasRenderer();
 const views = setupPanels();
 setupHeader();
+setupOutdoors();
 setupInsights();
 setupStatus();
 startLoop(views);

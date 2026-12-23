@@ -106,6 +106,17 @@ class Run {
 		this.remark();
 	}
 
+	/** Roof over the rectangle between two points in cell units, or take it away. */
+	cover(x0, y0, x1, y1, on) {
+		this.gas.cover(x0, y0, x1, y1, on);
+		this.remark();
+	}
+
+	clearRoofs() {
+		this.gas.roof.fill(0);
+		this.remark();
+	}
+
 	setPinning(on) {
 		this.pinning = on;
 		this.emit("change");

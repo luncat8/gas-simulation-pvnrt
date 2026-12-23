@@ -1,4 +1,4 @@
-// owns: number formatter and small DOM helpers for text/buttons/numeric inputs
+// owns: number formatter and small DOM helpers for text/buttons/sliders/numeric inputs
 // edit for: formatting precision, shared control helpers
 
 function fmt(v) {
@@ -18,6 +18,19 @@ function makeButton(label, onClick) {
 	btn.textContent = label;
 	btn.addEventListener("click", onClick);
 	return btn;
+}
+
+/** Labelled slider with its value beside it. */
+function makeSlider(label, title) {
+	const row = document.createElement("label"), name = document.createElement("span");
+	const input = document.createElement("input"), value = document.createElement("span");
+	row.className = "slider";
+	row.title = title;
+	name.textContent = label;
+	input.type = "range";
+	value.className = "slider-text";
+	row.append(name, input, value);
+	return { row, input, value };
 }
 
 function bindNum(input, min, getValue, onChange) {

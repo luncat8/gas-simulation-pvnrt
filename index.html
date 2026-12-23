@@ -24,12 +24,23 @@
 						Momentum
 					</label>
 				</span>
-				<label class="check">
-					<input type="checkbox" id="opt-tracers" />
-					Flow tracers
-				</label>
-				<span class="tracer-hint" id="tracer-hint" hidden>bright: from a source</span>
+				<span class="check-with-note">
+					<label class="check">
+						<input type="checkbox" id="opt-tracers" />
+						Flow tracers
+					</label>
+					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
+				</span>
+				<span class="check-with-note">
+					<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs keep both away">
+						<input type="checkbox" id="opt-sky" />
+						Day and night
+					</label>
+					<span class="check-note" id="sky-time" hidden></span>
+				</span>
 			</header>
+
+			<section class="outdoors" id="outdoors" aria-label="Outdoors" hidden></section>
 
 			<div class="views" id="views-container"></div>
 
@@ -162,6 +173,10 @@
 							</div>
 						</div>
 					</div>
+					<div class="tools-ground tools-row" hidden>
+						<button type="button" class="btn tool-roofs">Remove roofs</button>
+						<span class="muted tool-idle">Roofs and ground act while Day and night is on.</span>
+					</div>
 				</div>
 			</section>
 		</template>
@@ -183,6 +198,7 @@
 		<script src="panels.js"></script>
 		<script src="insights.js"></script>
 		<script src="header.js"></script>
+		<script src="outdoors.js"></script>
 		<script src="status.js"></script>
 		<script src="main.js"></script>
 	</body>

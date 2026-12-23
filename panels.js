@@ -12,6 +12,7 @@ const TOOLS = {
 		actions: ["Add", "Remove"],
 	},
 	heat: { hint: "Left: more heating. Right: more cooling.", actions: ["Heat", "Cool"] },
+	ground: { hint: "Left drag: roof over a rectangle. Right drag: remove it.", actions: ["Roof", "Open"] },
 };
 
 const INITIAL_MODES = ["pressure", "temperature", "speed"];
@@ -38,6 +39,9 @@ function setupPanels() {
 		const toolsPressure = frag.querySelector(".tools-pressure");
 		const toolsTemperature = frag.querySelector(".tools-temperature");
 		const toolsMap = frag.querySelector(".tools-map");
+		const toolsGround = frag.querySelector(".tools-ground");
+		const roofsBtn = frag.querySelector(".tool-roofs");
+		const roofsIdle = frag.querySelector(".tool-idle");
 		const conductSlider = frag.querySelector(".tool-conduct");
 		const conductText = frag.querySelector(".tool-conduct-text");
 		const depSlider = frag.querySelector(".tool-depletion");
@@ -119,6 +123,8 @@ function setupPanels() {
 			toolsPressure.hidden = mode !== "pressure";
 			toolsTemperature.hidden = mode !== "temperature";
 			toolsMap.hidden = mode !== "friction" && mode !== "heat";
+			toolsGround.hidden = mode !== "ground";
+			roofsIdle.hidden = par.sky;
 			if (mode === "temperature") {
 				const pos = conductPosition(par.conduct), value = String(Number(par.conduct.toPrecision(2)));
 				if (Math.abs(conductSlider.valueAsNumber - pos) > 0.05) conductSlider.value = String(pos);
@@ -137,12 +143,13 @@ function setupPanels() {
 			}
 		};
 
-		picker.addEventListener("change", () => {
-			panel.mode = picker.value;
+		panel.show = (mode) => {
+			picker.value = panel.mode = mode;
 			updateLegendBar();
 			updateTools();
 			updateLegend();
-		});
+		};
+		picker.addEventListener("change", () => panel.show(picker.value));
 		swap0.addEventListener("click", () => {
 			panel.swap = false;
 			updateTools();
@@ -164,12 +171,11 @@ function setupPanels() {
 			const on = enabledCheck.checked;
 			run.set(panel.mode === "friction" ? { fricOn: on } : { heatOn: on });
 		});
+		roofsBtn.addEventListener("click", () => run.clearRoofs());
 		noiseBtn.addEventListener("click", () => run.setMap(panel.mode === "friction" ? "fric" : "heat", "noise"));
 		flatBtn.addEventListener("click", () => run.setMap(panel.mode === "friction" ? "fric" : "heat", "flat"));
 
-		updateLegendBar();
-		updateTools();
-		updateLegend();
+		panel.show(initial);
 		run.on("change", updateTools);
 		run.on("hud", updateLegend);
 	}

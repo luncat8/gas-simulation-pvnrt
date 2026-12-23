@@ -84,6 +84,12 @@ class CanvasRenderer {
 			const { x, y } = pointer.hover, here = pointer.hover.panel === panel;
 			ctx.beginPath();
 			if (here && STRENGTH[mode]) ctx.arc(x * scale, y * scale, BRUSH * scale, 0, 2 * Math.PI);
+			else if (here && mode === "ground") {
+				const s = pointer.stroke, fromX = s ? s.fromX : x, fromY = s ? s.fromY : y;
+				const left = Math.floor(Math.min(x, fromX)), top = Math.floor(Math.min(y, fromY));
+				const right = Math.floor(Math.max(x, fromX)) + 1, bottom = Math.floor(Math.max(y, fromY)) + 1;
+				ctx.rect(left * scale, top * scale, (right - left) * scale, (bottom - top) * scale);
+			}
 			else if (here && mode === "pressure") {
 				const c = Math.max(scale, 6 * dpr);
 				ctx.rect((Math.floor(x) + 0.5) * scale - c / 2, (Math.floor(y) + 0.5) * scale - c / 2, c, c);

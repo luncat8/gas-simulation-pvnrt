@@ -1,4 +1,4 @@
-// owns: pointer hover, brush strokes, touch swap, brush strength
+// owns: pointer hover, brush strokes, roof rectangle, touch swap, brush strength
 // edit for: mouse/touch interaction, stroke stamping, source/sink placement
 
 const STRENGTH = { temperature: 500, friction: 10, heat: 60 }; // brush, units per s
@@ -29,7 +29,7 @@ class Pointer {
 			canvas.setPointerCapture(e.pointerId);
 			const primary = (e.button === 0 && !e.ctrlKey) !== panel.swap;
 			this.hover = { panel, x, y };
-			this.stroke = { panel, sign: primary ? 1 : -1, put: 0, x, y, lastX: x, lastY: y };
+			this.stroke = { panel, sign: primary ? 1 : -1, put: 0, x, y, lastX: x, lastY: y, fromX: x, fromY: y };
 			if (panel.mode === "pressure") {
 				const want = primary ? SOURCE : SINK;
 				this.stroke.put = this.near(x, y, want) ? 0 : want;
@@ -46,7 +46,8 @@ class Pointer {
 		};
 		const up = (e) => {
 			if (this.stroke && this.stroke.panel === panel) {
-				this.applyStroke(0);
+				if (panel.mode !== "ground") this.applyStroke(0);
+				else if (e.type === "pointerup") this.roofStroke();
 				this.stroke = null;
 			}
 			if (e.pointerType === "touch") this.hover = null;
@@ -75,6 +76,12 @@ class Pointer {
 			for (let i = Math.max(0, cx - s); i <= Math.min(N - 1, cx + s); i++)
 				if (type[(j + 1) * W + i + 1] === want) return true;
 		return false;
+	}
+
+	/** A roof waits for the release: until then the rectangle can still change, and a cancelled drag leaves nothing. */
+	roofStroke() {
+		const { fromX, fromY, x, y, sign } = this.stroke;
+		run.cover(fromX, fromY, x, y, sign > 0);
 	}
 
 	applyStroke(dt) {

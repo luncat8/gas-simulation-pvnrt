@@ -120,10 +120,29 @@ table {
 	height: 1rem;
 }
 
-.tracer-hint {
-	margin-left: -0.75rem;
+.check-with-note {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: 0.75rem;
+}
+
+.check-note {
 	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
 	color: var(--muted);
+}
+
+.outdoors {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+	column-gap: 1.5rem;
+	row-gap: 0.25rem;
+}
+
+.outdoors .slider-text {
+	width: 5rem;
+	white-space: nowrap;
 }
 
 .slider {
@@ -265,7 +284,7 @@ table {
 
 .legend {
 	display: grid;
-	min-width: 0;
+	min-width: 10.5rem;
 	flex: 1;
 	grid-template-columns: 2.5rem minmax(3rem, 9rem) auto;
 	align-items: center;
