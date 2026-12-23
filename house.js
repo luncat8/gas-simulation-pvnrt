@@ -31,6 +31,7 @@ function trace(x0, y0, x1, y1, visit) {
  */
 class House {
 	objects = new Map(); // cell -> { kind, ...settings }
+	objectCells = new Int32Array(0); // for the render loop, no iterator allocation
 	doors = []; // [cell, object], for the pass per tick
 	selected = -1;
 	recent = {}; // settings last used, by kind
@@ -95,6 +96,7 @@ class House {
 			type[cell] = SOLID;
 			return true;
 		}
+		if (this.gas.fric[cell] >= this.gas.wall) this.gas.fric[cell] = 0;
 		type[cell] = 0;
 		this.objects.set(cell, { kind, ...this.recent[kind] });
 		this.selected = cell;
@@ -122,8 +124,15 @@ class House {
 
 	sync() {
 		this.doors = [...this.objects].filter(([, { kind }]) => kind === "door");
+		this.objectCells = Int32Array.from(this.objects.keys());
 		this.gas.devices.rebuild(this.objects);
 		this.followDoors();
+	}
+
+	/** What the footer probe calls this cell, for objects the gas does not show. */
+	probe(cell) {
+		const object = this.objects.get(cell);
+		return object ? object.kind : "";
 	}
 
 	/** Open while its box is ticked or a creature is in it or on the way. Worked out anew every time, never toggled. */

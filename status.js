@@ -20,6 +20,7 @@ function probeCell() {
 		held: Boolean(g.held[i]),
 		roof: Boolean(g.roof[i]),
 		type: g.type[i],
+		object: run.actors && run.actors.probe ? run.actors.probe(i) : "",
 	};
 }
 
@@ -31,7 +32,7 @@ function setupStatus() {
 		const g = run.gas, c = probeCell();
 		const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
 		if (c) {
-			const kind = (c.wall ? ", wall" : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
+			const kind = (c.wall ? ", wall" : "") + (c.object ? `, ${c.object}` : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
 			setText(
 				probeEl,
 				`Cell ${c.x}, ${c.y}${kind}: ${fmt(c.P)} kPa = ${c.n.toFixed(4)} mol × 8.314 × ${fmt(c.T)} K / 1 L, ` +

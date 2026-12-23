@@ -2,13 +2,13 @@
 // edit for: tools and their hints, setting ranges, building with the pointer
 
 const BUILD_TOOLS = {
-	wall: { label: "Wall", hint: "Left drag: draw walls. Right: remove." },
-	door: { label: "Door", hint: "Left: place a door, also in a wall. Creatures open it. Right: remove." },
-	heater: { label: "Heater", hint: "Left: place a heater or cooler. Right: remove." },
-	blower: { label: "Blower", hint: "Left: place a blower. Right: remove." },
-	creature: { label: "Creature", hint: "Left: place a creature. It walks with its right hand on the wall. Right: remove." },
-	roof: { label: "Roof", hint: "Left drag: roof over a rectangle, keeps out sun and night sky. Right drag: remove it." },
-	draw: { label: "Draw", hint: "Draw in the field of the large view. Choose the field in its corner: pressure, temperature, friction, ground." },
+	wall: { label: "Wall", color: "#7d8796", hint: "Left drag: draw walls. Right: remove." },
+	door: { label: "Door", color: "#d69b45", hint: "Left: place a door, also in a wall. Creatures open it. Right: remove." },
+	heater: { label: "Heater", color: "#e05536", hint: "Left: place a heater or cooler. Right: remove." },
+	blower: { label: "Blower", color: "#54a8d8", hint: "Left: place a blower. Right: remove." },
+	creature: { label: "Creature", color: "#e6c53c", hint: "Left: place a creature. It walks with its right hand on the wall. Right: remove." },
+	roof: { label: "Roof", color: "#8f98a6", hint: "Left drag: roof over a rectangle, keeps out sun and night sky. Right drag: remove it." },
+	draw: { label: "Draw", color: "#c9ccd3", hint: "Draw in the field of the large view. Choose the field in its corner: pressure, temperature, friction, ground." },
 };
 
 const SETTINGS = {
@@ -96,12 +96,17 @@ class Builder {
 }
 
 function setupPalette(house, builder) {
-	const toolGroup = $("tool-group"), box = $("object"), title = $("object-title"), used = $("object-used"), none = $("object-none");
+	const toolGroup = $("tool-group"), count = $("creature-count");
+	const box = $("object"), title = $("object-title"), used = $("object-used"), none = $("object-none");
 	const openedRow = $("object-opened"), opened = $("door-opened"), total = $("house-used");
 
 	const toolBtns = Object.keys(BUILD_TOOLS).map((name) => {
 		const btn = makeButton(BUILD_TOOLS[name].label, () => builder.choose(name));
 		btn.title = BUILD_TOOLS[name].hint;
+		const dot = document.createElement("span");
+		dot.className = "tool-dot";
+		dot.style.background = BUILD_TOOLS[name].color;
+		btn.prepend(dot);
 		toolGroup.append(btn);
 		return { name, btn };
 	});
@@ -119,6 +124,12 @@ function setupPalette(house, builder) {
 		}),
 	);
 	opened.addEventListener("change", () => house.set({ opened: opened.checked }));
+	const removeBtn = makeButton("Remove", () => {
+		house.remove(house.selected);
+		run.emit("change");
+	});
+	removeBtn.id = "object-remove";
+	box.append(removeBtn);
 
 	const transfer = makeSlider("Heat transfer", "Heat mixing between gas cells (cells²/s). Ground and walls have their own exchange");
 	Object.assign(transfer.input, { min: 0, max: CONDUCT_RANGE, step: 1 });
@@ -128,6 +139,7 @@ function setupPalette(house, builder) {
 	const show = () => {
 		const object = house.objects.get(house.selected), kind = object ? object.kind : null;
 		for (const { name, btn } of toolBtns) btn.setAttribute("aria-pressed", String(builder.name === name));
+		setText(count, `${house.creatures.count} creature${house.creatures.count === 1 ? "" : "s"}`);
 		none.hidden = kind !== null;
 		box.hidden = kind === null;
 		openedRow.hidden = kind !== "door";

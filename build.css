@@ -19,6 +19,24 @@
 	gap: 0.25rem;
 }
 
+.tools .btn {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.tool-dot {
+	width: 0.5rem;
+	height: 0.5rem;
+	flex-shrink: 0;
+	border-radius: 50%;
+	box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+#object-remove {
+	align-self: flex-start;
+}
+
 .object-card {
 	min-height: 7.5rem;
 }

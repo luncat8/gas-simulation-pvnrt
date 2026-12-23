@@ -7,9 +7,10 @@ const ARROW = [0.48, 0, 0, 0.42, 0, 0.15, -0.45, 0.15, -0.45, -0.15, 0, -0.15, 0
 
 /** Drawn in cell units; px is the size of a screen pixel. */
 function drawHouse(ctx, house, px) {
-	const { gas, objects, creatures, selected } = house, { W } = gas;
+	const { gas, objectCells, objects, creatures, selected } = house, { W } = gas;
 	ctx.lineCap = "butt";
-	for (const [cell, object] of objects) {
+	for (let k = 0; k < objectCells.length; k++) {
+		const cell = objectCells[k], object = objects.get(cell);
 		const x = (cell % W) - 1, y = Math.floor(cell / W) - 1;
 		if (object.kind === "door") drawDoor(ctx, gas, cell, x, y);
 		else if (object.kind === "heater") drawHeater(ctx, object, gas.T[cell], x, y);

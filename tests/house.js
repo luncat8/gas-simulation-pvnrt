@@ -107,6 +107,19 @@ describe("building", () => {
 		assert.equal(house.objects.size, 1);
 	});
 
+	it("clears a friction wall under a placed object and names it for the probe", () => {
+		const { gas, house, at } = open(), cell = at(5, 5);
+		gas.fric[cell] = gas.wall + 1;
+		house.place("heater", cell);
+		assert.equal(gas.solid[cell], 0);
+		assert.equal(gas.fric[cell], 0);
+		assert.deepEqual([...gas.devices.cells], [cell]);
+		assert.deepEqual([...house.objectCells], [cell]);
+		assert.equal(house.probe(cell), "heater");
+		run({ gas, house }, 0.1);
+		assert.ok(gas.devices.usedAt(cell) > 0);
+	});
+
 	it("replaces a source with an object, and leaves sources when removing", () => {
 		const { gas, house, at } = open();
 		gas.type[at(5, 5)] = SOURCE;
