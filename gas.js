@@ -1,4 +1,4 @@
-// owns: ideal gas solver on a staggered grid, physical constants, brushes on the state
+// owns: ideal gas solver on a staggered grid, ground, day and night, physical constants, brushes and roofs
 // edit for: solver passes, constants, brush behavior
 
 // 2D ideal gas on a staggered grid. CPU solver, written as GPU-style passes.
@@ -10,7 +10,7 @@
 // itself, and there is no odd/even decoupling that would make pressure flicker. With momentum off the
 // faces forget their speed and only seep down the pressure gradient; everything else is the same.
 //
-// GPU port: outflow, flux, cells and velocity (or seep) are one compute pass each. A pass reads neighbours but
+// GPU port: ground, outflow, flux, cells and velocity (or seep) are one compute pass each. A pass reads neighbours but
 // writes only index i, and never reads neighbours of a buffer it writes, so cell order cannot matter
 // (no sweep bias). The ghost rim is clamp-to-edge sampling. The min/max values at the end of cells()
 // are the only reductions; they pick the substep count and the colour range, so a sparse readback of
@@ -42,6 +42,9 @@ const SHEAR = 0.35; // extra viscosity where velocity changes sharply (shocks, j
 const BULK = 0.03; // damping of compression waves
 const WALL_CONDUCTION = 0.1; // heat transfer through a wall face, independent of gas mixing
 const CV = 2.5 * R; // J/(mol K), two-atom gas
+const GROUND = 2; // heat held by the ground of a cell, in multiples of its air at P0, T0
+const SOAK = 1; // 1/s, heat exchange between the ground and the air above it
+const GROUND_N = (GROUND * P0) / (R * T0); // the same as moles of gas
 const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
 
 // Momentum off: the pressure gradient alone sets the velocity, as in gas seeping through a porous
@@ -61,12 +64,15 @@ class Gas {
 	tMax = T0;
 	tMean = T0; // of the gas outside sources and sinks, by mass
 	sMax = 0;
+	gMin = T0; // of the ground, walls left out
+	gMax = T0;
 	// Bookkeeping
 	mass = 0;
 	mass0 = 0;
 	massIn = 0;
 	massOut = 0;
 	time = 0;
+	phase = 0; // time of day, 0 sunrise, 0.25 noon, 0.5 sunset
 	sub = 0;
 
 	hottest = T0;
@@ -92,6 +98,8 @@ class Gas {
 		this.gy = f();
 		this.fric = f(); // friction map, 1/s, negative accelerates
 		this.heat = f(); // heater/cooler map, K/s
+		this.ground = f(); // temperature of the ground, K
+		this.roof = new Uint8Array(this.W * this.W); // 1 = no sun and no night sky, whatever the type below
 		this.type = new Uint8Array(this.W * this.W); // 0 | SOURCE | SINK | SOLID | AIR
 		this.solid = new Uint8Array(this.W * this.W);
 		this.drained = f(); // mol each sink cell has swallowed; whoever reads it zeroes it
@@ -109,10 +117,13 @@ class Gas {
 		this.p.fill(P);
 		for (const a of [this.u, this.v, this.u1, this.v1, this.fric, this.heat, this.drained, this.drainedU]) a.fill(0);
 		this.type.fill(0);
+		this.roof.fill(0);
+		this.ground.fill(T);
+		this.phase = 0.25; // around noon the heat in ground and air is at its mean for the day
 		this.markSolid();
 		this.pMin = this.pMax = this.pMean = P;
 		this.pDev = 0;
-		this.tMin = this.tMax = this.tMean = this.hottest = T;
+		this.tMin = this.tMax = this.tMean = this.hottest = this.gMin = this.gMax = T;
 		this.sMax = this.massIn = this.massOut = this.time = 0;
 		this.mass = this.mass0 = this.n[0] * this.N * this.N;
 	}
@@ -121,6 +132,24 @@ class Gas {
 	get wall() {
 		const { fricOn, fricRate } = this.par;
 		return fricOn && fricRate > 0 ? WALL / fricRate : Infinity;
+	}
+
+	/** Sun and outdoor slider now: what every cell without a roof gets, K/s. */
+	get daylight() {
+		const { sun, outdoor, day } = this.par;
+		return (sun * Math.PI * Math.max(0, Math.sin(2 * Math.PI * this.phase)) + outdoor) / day;
+	}
+
+	/** Temperature the outdoors settles around: a day of loss equals a day of sun and slider. */
+	get balance() {
+		const { sun, outdoor, cool } = this.par;
+		return Math.max(T_MIN, T0 * (Math.max(0, sun + outdoor) / cool) ** 0.25);
+	}
+
+	/** The whole heating/cooling map at cell i, K/s: painted, and without a roof also sun, slider and loss. */
+	mapAt(i) {
+		const { heatOn, heatRate, sky, cool, day } = this.par, painted = heatOn ? heatRate * this.heat[i] : 0;
+		return !sky || this.roof[i] ? painted : painted + this.daylight - (cool / day) * (this.ground[i] / T0) ** 4;
 	}
 
 	/** Derived walls, including the ghost rim; called after edits and before every tick. */
@@ -133,11 +162,13 @@ class Gas {
 	step() {
 		this.markSolid();
 		// Stability depends on temperature only, never on pressure: c2 is the speed of sound squared.
-		const c2 = R * Math.max(this.hottest, this.par.srcT, this.par.airT, this.devices.hot), { momentum } = this.par;
+		const { momentum, sky, srcT, airT } = this.par;
+		const c2 = R * Math.max(this.hottest, srcT, this.devices.hot, sky ? this.gMax : airT);
 		const longest = momentum ? CFL / Math.sqrt(c2) : (SPREAD * SLOWDOWN * OPEN) / c2;
-		const sub = Math.min(MAX_SUB, Math.ceil(TICK / longest));
+		const sub = (this.sub = Math.min(MAX_SUB, Math.ceil(TICK / longest)));
 		// Without momentum the limit on each face takes over from here, so time need not slow down.
 		this.dt = momentum ? Math.min(TICK / sub, longest) : TICK / sub;
+		if (sky) this.warmGround();
 		for (let k = 0; k < sub; k++) {
 			this.outflow();
 			this.flux(this.u, this.fx, this.gx, 1);
@@ -159,8 +190,45 @@ class Gas {
 			this.v1 = t;
 			this.devices.blow();
 		}
-		this.sub = sub;
 		this.time += sub * this.dt;
+	}
+
+	// Ground pass, once per tick and on cell i only. The map warms or cools the ground, then ground and air
+	// exchange heat. A map value counts for both together, so the ground takes 1 + 1 / GROUND times as much
+	// and passes the rest on. Loss and exchange are implicit: no temperature, no amount of gas and no length
+	// of a day can make them overshoot.
+	warmGround() {
+		const { N, W, par, n, U, T, heat, ground, roof, type } = this, time = this.sub * this.dt;
+		this.phase = (this.phase + time / par.day) % 1;
+		const both = (1 + 1 / GROUND) * time, q = par.heatOn ? both * par.heatRate : 0;
+		const open = both * this.daylight, loss = (both * par.cool) / (par.day * T0 ** 4);
+		const soak = SOAK * time, share = 1 / GROUND_N;
+		let lo = Infinity, hi = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				const m = n[i], k = type[i];
+				let g = ground[i] + q * heat[i];
+				if (!roof[i]) {
+					g += open;
+					if (g > T_MIN) g /= 1 + loss * g * g * g;
+				}
+				if (g < T_MIN) g = T_MIN;
+				if (m > 0 && (k === 0 || k === AIR)) {
+					const x = (soak * (m * g - U[i])) / (1 + soak + soak * share * m);
+					g -= x * share;
+					U[i] += x;
+					T[i] = U[i] / m;
+				}
+				ground[i] = g;
+				if (k === SOLID) continue;
+				if (g < lo) lo = g;
+				if (g > hi) hi = g;
+			}
+		this.rim(T);
+		if (hi) {
+			this.gMin = lo;
+			this.gMax = hi;
+		}
 	}
 
 	// Pass 1: volume fraction leaving each cell. Sources and outdoor air are reservoirs.
@@ -215,10 +283,10 @@ class Gas {
 	cells() {
 		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, solid, heat, type, drained, drainedU, par, dt } = this;
 		const keep = Math.exp(-par.depletion * dt);
-		const q = par.heatOn ? par.heatRate * dt : 0;
+		const q = par.heatOn && !par.sky ? par.heatRate * dt : 0; // else it went into the ground
 		const srcU = par.srcP / R, damp = par.momentum ? BULK / dt : 0; // no inertia, no waves to damp
 		const srcN = Math.fround(srcU / par.srcT); // as stored, or the mass balance would slowly drift
-		const airU = Math.fround(par.airP / R), airN = Math.fround(airU / par.airT);
+		const airU = Math.fround(par.airP / R);
 		let pLo = Infinity, pHi = 0, tLo = Infinity, tHi = 0, hot = 0, s2 = 0, mass = 0, add = 0, lost = 0;
 		let free = 0, sumN = 0, sumP = 0, sumP2 = 0;
 		for (let y = 1; y <= N; y++)
@@ -249,6 +317,8 @@ class Gas {
 					m = srcN;
 					h = srcU;
 				} else if (k === AIR) {
+					if (!par.sky) T[i] = par.airT; // with day and night on, its own ground has set it
+					const airN = Math.fround(airU / T[i]);
 					add += airN - m;
 					m = airN;
 					h = airU;
@@ -261,7 +331,7 @@ class Gas {
 					drainedU[i] += h;
 					m = h = 0;
 				}
-				const t = k === AIR ? par.airT : m > 0 ? h / m : 0;
+				const t = k === AIR ? T[i] : m > 0 ? h / m : 0;
 				n[i] = m;
 				U[i] = h;
 				T[i] = t;
@@ -388,6 +458,14 @@ class Gas {
 	clearCells() {
 		for (let i = 0; i < this.type.length; i++) if (this.type[i] === SOURCE || this.type[i] === SINK) this.type[i] = 0;
 		this.markSolid();
+	}
+
+	/** Put a roof over a rectangle of cells, corners included, or take it away. Outdoor air stays open. */
+	cover(x0, y0, x1, y1, on) {
+		const { N, W, roof, type } = this, clamp = (v) => Math.max(0, Math.min(N - 1, Math.floor(v)));
+		const left = clamp(Math.min(x0, x1)), right = clamp(Math.max(x0, x1)), bottom = clamp(Math.max(y0, y1));
+		for (let y = clamp(Math.min(y0, y1)); y <= bottom; y++)
+			for (let i = (y + 1) * W + left + 1, e = i + right - left; i <= e; i++) roof[i] = on && type[i] !== AIR ? 1 : 0;
 	}
 
 	/** Add dT kelvin to the gas under the brush. */

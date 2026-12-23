@@ -13,6 +13,11 @@ const DEFAULTS = {
 	conduct: 0.1,
 	airP: P0,
 	airT: 270,
+	sky: false, // day and night
+	day: 10, // s
+	sun: 20, // K per day, as the next two
+	cool: 20,
+	outdoor: 0,
 };
 
 const FRICTION_NOISE = { amp: 5, bias: 2 }; // 1/s, so roughly a third of the map accelerates
