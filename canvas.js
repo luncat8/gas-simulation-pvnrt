@@ -15,6 +15,7 @@ class CanvasRenderer {
 			friction: { min: 0, max: 0 },
 			heat: { min: 0, max: 0 },
 		};
+		this.overlays = []; // (panel, ctx, scale, dpr) => void, drawn after the marks
 		this.syncSize();
 		run.on("load", () => this.syncSize());
 	}
@@ -74,6 +75,8 @@ class CanvasRenderer {
 			ctx.closePath();
 			this.outlineCurrent(ctx, dpr);
 		}
+
+		for (const overlay of this.overlays) overlay(panel, ctx, scale, dpr);
 
 		if (pointer.hover) {
 			const { x, y } = pointer.hover, here = pointer.hover.panel === panel;

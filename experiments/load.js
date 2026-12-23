@@ -17,8 +17,8 @@ const TARGETS = {
 	},
 	root: {
 		dir: ".",
-		files: ["gas.js", "devices.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
-		exports: "({ Gas, Devices, R, TICK, P0, T0, T_MIN, SOURCE, SINK, SOLID, AIR, HEATER, BLOWER, CV, WALL_CONDUCTION, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, HEAT_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
+		files: ["gas.js", "devices.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js", "house.js", "creatures.js", "house-scenes.js"],
+		exports: "({ Gas, Devices, R, TICK, P0, T0, T_MIN, SOURCE, SINK, SOLID, AIR, HEATER, BLOWER, CV, WALL_CONDUCTION, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, HEAT_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter, House, Creatures, ringAir, wallRect, buildStartingHouseWith, buildEmptyPlot, setHouseContext, HOUSE_SCENES, TOOL_WALL, TOOL_DOOR, TOOL_HEATER, TOOL_BLOWER, TOOL_CREATURE, WALK_SPEED, MAX_CREATURES, DX, DY })",
 	},
 };
 

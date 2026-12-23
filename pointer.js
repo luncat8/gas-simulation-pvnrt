@@ -6,10 +6,13 @@ const STRENGTH = { temperature: 500, friction: 10, heat: 60 }; // brush, units p
 class Pointer {
 	hover = null;
 	stroke = null;
+	builder = null;
+	building = false;
 
 	constructor() {
 		run.on("load", () => {
 			this.stroke = null;
+			this.building = false;
 		});
 	}
 
@@ -22,13 +25,19 @@ class Pointer {
 		const down = (e) => {
 			if (e.button !== 0 && e.button !== 2) return;
 			const { x, y } = place(e);
+			if (this.builder && this.builder.active(panel)) {
+				this.building = true;
+				this.builder.press(e, panel, this, x, y);
+				return;
+			}
 			if (run.pinning || e.shiftKey) {
 				run.togglePin(x, y);
 				return;
 			}
+			this.hover = { panel, x, y };
+			if (!panel.tools) return; // watch-only view: hover only, no brushes
 			canvas.setPointerCapture(e.pointerId);
 			const primary = (e.button === 0 && !e.ctrlKey) !== panel.swap;
-			this.hover = { panel, x, y };
 			this.stroke = { panel, sign: primary ? 1 : -1, put: 0, x, y, lastX: x, lastY: y };
 			if (panel.mode === "pressure") {
 				const want = primary ? SOURCE : SINK;
@@ -39,12 +48,21 @@ class Pointer {
 		const move = (e) => {
 			const { x, y } = place(e);
 			this.hover = { panel, x, y };
+			if (this.building && this.builder) {
+				this.builder.drag(e, panel, this, x, y);
+				return;
+			}
 			if (this.stroke && this.stroke.panel === panel) {
 				this.stroke.x = x;
 				this.stroke.y = y;
 			}
 		};
 		const up = (e) => {
+			if (this.building && this.builder) {
+				this.builder.release(e, panel, this);
+				this.building = false;
+				return;
+			}
 			if (this.stroke && this.stroke.panel === panel) {
 				this.applyStroke(0);
 				this.stroke = null;
@@ -52,7 +70,7 @@ class Pointer {
 			if (e.pointerType === "touch") this.hover = null;
 		};
 		const leave = () => {
-			if (this.hover && this.hover.panel === panel && !this.stroke) this.hover = null;
+			if (this.hover && this.hover.panel === panel && !this.stroke && !this.building) this.hover = null;
 		};
 		const menu = (e) => e.preventDefault();
 		canvas.addEventListener("pointerdown", down);

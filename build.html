@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>Build a house: gas sandbox</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="build.css">
+</head>
+<body>
+<div id="app">
+	<header>
+		<h1>Build a house</h1>
+		<div class="group" id="scene-group" role="group" aria-label="Scene"></div>
+		<div class="group" role="group" aria-label="Playback">
+			<button type="button" class="btn" id="run-pause">Pause</button>
+			<button type="button" class="btn" id="run-step" disabled>Step</button>
+			<button type="button" class="btn" id="run-restart">Restart</button>
+		</div>
+		<div class="group" id="speed-group" role="group" aria-label="Speed"></div>
+		<label class="check"><input type="checkbox" id="opt-tracers">Flow tracers</label>
+		<span class="tracer-hint" id="tracer-hint" hidden>bright: from a source</span>
+	</header>
+
+	<main id="views">
+		<div id="large-view" class="large-view">
+			<div id="large-view-body"></div>
+			<div id="touch-pair" class="touch-pair" hidden>
+				<button type="button" class="btn" id="pair-place">Place</button>
+				<button type="button" class="btn" id="pair-remove">Remove</button>
+			</div>
+		</div>
+		<div id="small-views" class="small-views"></div>
+	</main>
+	<aside id="side">
+		<section class="panel" id="palette-panel">
+			<h2>Palette</h2>
+			<div id="palette-body"></div>
+		</section>
+		<section class="panel" id="object-panel">
+			<h2>Object</h2>
+			<div id="object-body"></div>
+		</section>
+		<section class="panel" id="house-panel">
+			<h2>House</h2>
+			<div id="house-body"></div>
+		</section>
+	</aside>
+	<footer id="probe" class="probe">Point at a view to read a cell.</footer>
+</div>
+
+<template id="view-template">
+	<section class="view">
+		<div class="view-head">
+			<select aria-label="Field shown" class="picker"></select>
+			<div class="legend">
+				<span class="legend-lo"></span>
+				<span class="legend-bar" aria-hidden="true"></span>
+				<span class="legend-hi"></span>
+				<span class="legend-actual" title="Lowest and highest value actually on screen. Bright with an arrow: beyond the colour scale.">
+					<span class="legend-min"></span>
+					<span class="legend-actual-mid">actual</span>
+					<span class="legend-max"></span>
+				</span>
+			</div>
+		</div>
+		<canvas class="view-canvas"></canvas>
+		<div class="view-footer">
+			<p class="view-hint muted"></p>
+			<div class="touch-swap" hidden>
+				<div role="group" aria-label="Touch draws" class="group">
+					<button type="button" class="btn swap-0" aria-pressed="true"></button>
+					<button type="button" class="btn swap-1" aria-pressed="false"></button>
+				</div>
+			</div>
+			<div class="tools-pressure" hidden>
+				<label class="slider">
+					<span>Depletion</span>
+					<input type="range" class="tool-depletion" min="0" max="1" step="0.01" />
+					<span class="slider-text tool-depletion-text"></span>
+				</label>
+				<div class="tools-row" style="margin-top:0.625rem">
+					<label class="num-label">Source<input type="number" inputmode="decimal" min="0" step="any" class="num-input tool-srcp" /><span class="muted">kPa</span></label>
+					<label class="num-label">at<input type="number" inputmode="decimal" min="50" step="any" class="num-input tool-srct" /><span class="muted">K</span></label>
+					<button type="button" class="btn tool-clear">Remove all</button>
+				</div>
+			</div>
+			<div class="tools-temperature" hidden>
+				<label class="slider" title="Heat mixing between gas cells (cells²/s); separate from the heating/cooling map.">
+					<span>Heat transfer</span>
+					<input type="range" class="tool-conduct" min="0" max="1000" step="0.1" aria-label="Heat transfer" />
+					<span class="slider-text tool-conduct-text"></span>
+				</label>
+			</div>
+			<div class="tools-map" hidden>
+				<label class="slider">
+					<span>Rate</span>
+					<input type="range" class="tool-rate" min="0" max="3" step="0.05" />
+					<span class="slider-text tool-rate-text"></span>
+				</label>
+				<div class="tools-row tools-row-wide" style="margin-top:0.625rem">
+					<label class="check"><input type="checkbox" class="tool-enabled" />Enabled</label>
+					<div role="group" aria-label="Replace map" class="group">
+						<button type="button" class="btn tool-noise">Noise</button>
+						<button type="button" class="btn tool-flat">Flat</button>
+					</div>
+				</div>
+			</div>
+		</div>
+	</section>
+</template>
+
+<!-- shared core (classic scripts, file://, no build) -->
+<script src="gas.js"></script>
+<script src="devices.js"></script>
+<script src="scenes.js"></script>
+<script src="particles.js"></script>
+<script src="view.js"></script>
+<script src="history.js"></script>
+<script src="perf.js"></script>
+<script src="routes.js"></script>
+<script src="run.js"></script>
+<script src="pointer.js"></script>
+<script src="canvas.js"></script>
+<script src="loop.js"></script>
+<script src="controls.js"></script>
+<script src="panels.js"></script>
+<script src="playback.js"></script>
+<!-- house page -->
+<script src="house.js"></script>
+<script src="creatures.js"></script>
+<script src="house-scenes.js"></script>
+<script src="house-view.js"></script>
+<script src="palette.js"></script>
+<script src="build.js"></script>
+</body>
+</html>

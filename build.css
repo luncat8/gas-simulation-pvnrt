@@ -1,0 +1,235 @@
+/* build page layout: stage on the left, palette and object panel on the right */
+#app {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 300px;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	grid-template-areas:
+		"header header"
+		"views  side"
+		"probe  probe";
+	height: 100vh;
+	gap: 10px;
+	padding: 10px;
+	overflow: hidden;
+}
+
+header {
+	grid-area: header;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+
+header h1 {
+	font-size: 17px;
+	font-weight: 500;
+}
+
+#views {
+	grid-area: views;
+	display: grid;
+	grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+	gap: 10px;
+	min-height: 0;
+}
+
+.large-view {
+	min-height: 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.large-view .view {
+	min-height: 0;
+	min-width: 0;
+}
+
+.small-views {
+	display: grid;
+	grid-template-rows: 1fr 1fr;
+	gap: 10px;
+	min-height: 0;
+}
+
+.small-views .view {
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+/* the large view's canvas should fill the width without exceeding the column height */
+.large-view .view-canvas {
+	max-height: 100%;
+	margin: auto;
+}
+
+#side {
+	grid-area: side;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-height: 0;
+	overflow: auto;
+}
+
+.panel {
+	background: var(--raised);
+	border-radius: 0.375rem;
+	padding: 0.75rem;
+	min-width: 0;
+}
+
+.panel h2 {
+	font-size: 12px;
+	font-weight: 500;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	color: var(--muted);
+	margin-bottom: 0.5rem;
+}
+
+.palette {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 0.375rem;
+}
+
+.palette .btn {
+	height: auto;
+	padding: 0.5rem;
+	text-align: left;
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+}
+
+.palette .btn .swatch {
+	display: inline-block;
+	width: 12px;
+	height: 12px;
+	border-radius: 3px;
+	flex-shrink: 0;
+}
+
+.palette-note {
+	margin-top: 0.5rem;
+	font-size: 0.75rem;
+	color: var(--muted);
+	text-align: center;
+}
+
+.palette-note:empty {
+	display: none;
+}
+
+.row {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	margin: 0.375rem 0;
+}
+
+.row-label {
+	min-width: 5.5rem;
+	color: var(--muted);
+	font-size: 0.75rem;
+}
+
+.row input[type="range"] {
+	min-width: 0;
+	flex: 1;
+}
+
+.slider-text {
+	width: 5.5rem;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+	font-size: 0.75rem;
+}
+
+.settings-kind {
+	font-weight: 500;
+	font-size: 0.875rem;
+	margin-bottom: 0.25rem;
+}
+
+#object-panel[hidden] {
+	display: none;
+}
+
+#probe {
+	grid-area: probe;
+	min-height: 2rem;
+	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* brush is not Draw: the view tools hide */
+.large-view .view.no-tools .tools-pressure,
+.large-view .view.no-tools .tools-temperature,
+.large-view .view.no-tools .tools-map,
+.large-view .view.no-tools .view-footer {
+	display: none;
+}
+
+/* touch: the native swap is only for Draw mode showing brush swap */
+@media (max-width: 64rem) {
+	#app {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: auto auto auto auto;
+		grid-template-areas:
+			"header"
+			"views"
+			"side"
+			"probe";
+		height: auto;
+		overflow: visible;
+	}
+	#views {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.small-views {
+		grid-template-rows: none;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	}
+	#side {
+		overflow: visible;
+	}
+}
+
+#large-view-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+#large-view-body .view {
+	flex: 1;
+	min-height: 0;
+}
+
+#large-view-body .view-canvas {
+	margin: auto;
+}
+
+.touch-pair {
+	display: flex;
+	gap: 0.375rem;
+	margin-top: 0.375rem;
+}
+
+.touch-pair .btn {
+	flex: 1;
+}
+
+/* small watch views fill their cells; keep the canvas square and centered */
+.small-views .view-canvas {
+	margin: auto;
+}

@@ -178,10 +178,10 @@ const SCENES = {
 	},
 };
 
-function loadScene(g, id) {
+function loadScene(g, id, scenes = SCENES) {
 	g.reset();
 	g.par = { ...DEFAULTS, momentum: g.par.momentum }; // a choice of solver, so scenes can be compared in it
-	const setup = SCENES[id].build(g);
+	const setup = scenes[id].build(g);
 	Object.assign(g.par, setup.par);
 	return setup;
 }

@@ -19,14 +19,17 @@ const CONDUCT_RANGE = 1000;
 const conductPosition = (value) => 0.5 * CONDUCT_RANGE * (Math.log10(Math.max(0.1, Math.min(10, value))) + 1);
 const conductValue = (position) => 10 ** ((2 * position) / CONDUCT_RANGE - 1);
 
-function setupPanels() {
-	const container = $("views-container");
+/** `views` is [{ mode, tools, house? }]. `tools` lets the view use brushes; `house` drops the
+ *  heat-transfer slider, which the build page keeps in its own House settings. */
+function setupPanels(container, views) {
 	const template = $("view-template");
 	const modeKeys = Object.keys(MODES);
 	const panels = [];
 
-	for (let k = 0; k < INITIAL_MODES.length; k++) {
-		const initial = INITIAL_MODES[k];
+	for (let k = 0; k < views.length; k++) {
+		const initial = views[k].mode;
+		const withTools = views[k].tools;
+		const house = views[k].house;
 		const frag = template.content.cloneNode(true);
 		const section = frag.querySelector(".view");
 		const picker = frag.querySelector(".picker");
@@ -67,7 +70,9 @@ function setupPanels() {
 		container.appendChild(frag);
 
 		const panel = renderer.attach(canvas, initial);
+		panel.tools = withTools;
 		pointer.attach(panel);
+		if (house) conductSlider.parentElement.hidden = true; // heat transfer lives in House settings
 		panels.push(panel);
 
 		const updateLegendBar = () => {
@@ -109,7 +114,8 @@ function setupPanels() {
 			section.setAttribute("aria-label", MODES[mode].label);
 			const tool = TOOLS[mode];
 			setText(hint, tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.");
-			touchSwap.hidden = !tool;
+			// the build page owns its touch swap (and the Place/Remove pair); leave it alone
+			if (!house) touchSwap.hidden = !tool;
 			if (tool) {
 				setText(swap0, tool.actions[0]);
 				setText(swap1, tool.actions[1]);
@@ -117,7 +123,7 @@ function setupPanels() {
 				swap1.setAttribute("aria-pressed", String(panel.swap));
 			}
 			toolsPressure.hidden = mode !== "pressure";
-			toolsTemperature.hidden = mode !== "temperature";
+			toolsTemperature.hidden = mode !== "temperature" || house; // heat transfer lives in House settings
 			toolsMap.hidden = mode !== "friction" && mode !== "heat";
 			if (mode === "temperature") {
 				const pos = conductPosition(par.conduct), value = String(Number(par.conduct.toPrecision(2)));

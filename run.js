@@ -5,6 +5,7 @@ const SPEEDS = [1, 2, 4];
 const HISTORY = { mean: 0, min: 1, max: 2, pin: 3, route: 4, per: 6 };
 
 class Run {
+	scenes = SCENES;
 	scene = "noise";
 	paused = false;
 	speed = 1;
@@ -17,10 +18,13 @@ class Run {
 	stepMs = 0;
 	seed = 100;
 	loaded = null;
+	setup = null;
+	actors = [];
 	marks = null;
 	listeners = { load: new Set(), change: new Set(), hud: new Set() };
 
-	constructor() {
+	constructor(scenes = SCENES, first = "noise", autoload = true) {
+		this.scenes = scenes;
 		this.gas = new Gas(64, { ...DEFAULTS });
 		this.history = new RunHistory(2 * HISTORY.per);
 		this.particles = new Particles();
@@ -34,7 +38,7 @@ class Run {
 			friction: new ColorRange(),
 			heat: new ColorRange(),
 		};
-		this.load("noise", 64);
+		if (autoload) this.load(first, 64);
 	}
 
 	on(event, fn) {
@@ -51,7 +55,8 @@ class Run {
 		if (this.gas.N !== N) this.gas = new Gas(N, this.gas.par);
 		this.scene = scene;
 		this.pinning = false;
-		const setup = loadScene(this.gas, scene);
+		const setup = loadScene(this.gas, scene, this.scenes);
+		this.setup = setup;
 		this.gas.markSolid();
 		if (this.loaded !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
 		this.loaded = scene;
@@ -128,9 +133,11 @@ class Run {
 		return (y + 1) * W + x + 1;
 	}
 
-	/** One solver tick. Also what the Step button does while paused. */
+	/** One solver tick. Also what the Step button does while paused.
+	 *  Actors run first (creatures move, doors follow), then the gas advances. */
 	tick() {
 		const g = this.gas, before = g.time, start = performance.now();
+		for (const actor of this.actors) actor.step(g, TICK);
 		g.step();
 		this.stepMs += performance.now() - start;
 		const dt = g.time - before;
