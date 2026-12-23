@@ -24,17 +24,34 @@ maybe need improve simulation architecture to support heater and acceleration ma
 think about slider to adjust settings of heat conduct/transfer between gas cells.
 
 
-## outdoor, sky blocking
+## outdoor temperature, sky blocking
 
-The outdoor temperature slider - improve plan.
-we already have heater/cooling map and rate, so slider should be just change this map for outdoor cells.
 to implement this natural way:
 new tool: roof - place roof in above layer. roof is mask to apply outdoor conditions. 
 by default draw to outdoor cells heatmap:
-daytime (half a day): +20K /day.
+daytime: +20K /day (daytime is half a day = +10).
 night: -20K /day.
-this mean -10...+10 during day
+this mean average -5...+5 during day
 in settings slider day length 10 sec default.
+
+
+roof create mask to simulate sun heating during day and space cooling during night. so heating map is basically soil that heated/cooled by environment and after this heat gas.
+
+sliders : sun power and space cooling rate
+
+**How outdoor cells are heated**
+
+Sun and night sky → heating/cooling map (K/s) → ground temperature (K) → air
+
+- **Sun and space:** the sun rises, peaks at noon and sets. The ground loses heat to space all the time, and faster when it is warm.
+- **The ground remembers:** it is warmest around 16:00 and the air around 18:00 (but we do not use 24h, but seconds to simplify testing, typically 10s = day).
+- **Roof:** blocks both sun and sky. so heating map not changed.
+- **Outdoor slider:** set the ground of all outdoor cells at once to some heating/cooling value. 0 is do nothing.
+
+day/night checkbox. It is on in a new House scene.
+
+roof tool : left drag to cover a rectangle and right drag to remove it
+
 
 
 ## questions
