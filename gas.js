@@ -147,9 +147,11 @@ class Gas {
 	}
 
 	/** The whole heating/cooling map at cell i, K/s: painted, and without a roof also sun, slider and loss. */
-	mapAt(i) {
+	mapAt(i, daylight = this.daylight) {
 		const { heatOn, heatRate, sky, cool, day } = this.par, painted = heatOn ? heatRate * this.heat[i] : 0;
-		return !sky || this.roof[i] ? painted : painted + this.daylight - (cool / day) * (this.ground[i] / T0) ** 4;
+		if (!sky || this.roof[i]) return painted;
+		const warm = (this.ground[i] / T0) ** 2;
+		return painted + daylight - (cool / day) * warm * warm;
 	}
 
 	/** Derived walls, including the ghost rim; called after edits and before every tick. */

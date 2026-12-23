@@ -1,4 +1,4 @@
-// owns: canvas buffer, field painting, tracer/mark/pin/cursor overlays, resize handling
+// owns: canvas buffer, field painting, roof/tracer/mark/pin/cursor overlays, resize handling
 // edit for: rendering layers, overlay styling, pixel buffer management
 
 class CanvasRenderer {
@@ -14,6 +14,7 @@ class CanvasRenderer {
 			direction: { min: 0, max: 0 },
 			friction: { min: 0, max: 0 },
 			heat: { min: 0, max: 0 },
+			ground: { min: 0, max: 0 },
 		};
 		this.syncSize();
 		run.on("load", () => this.syncSize());
@@ -43,7 +44,8 @@ class CanvasRenderer {
 		const { canvas, ctx, mode } = panel, g = run.gas, size = canvas.width;
 		if (!size) return;
 		const scale = size / g.N, dpr = devicePixelRatio;
-		const off = (mode === "friction" && !g.par.fricOn) || (mode === "heat" && !g.par.heatOn);
+		const { fricOn, heatOn, sky } = g.par;
+		const off = (mode === "friction" && !fricOn) || (mode === "heat" && !heatOn && !sky) || (mode === "ground" && !sky);
 		paintField(mode, g, run.ranges[mode], this.pixels, this.extents[mode]);
 		this.bufCtx.putImageData(this.image, 0, 0);
 		ctx.imageSmoothingEnabled = false;
@@ -54,6 +56,9 @@ class CanvasRenderer {
 		}
 		ctx.drawImage(this.buffer, 0, 0, size, size);
 		ctx.globalAlpha = 1;
+		ctx.setTransform(scale, 0, 0, scale, 0, 0);
+		this.roofs(ctx, dpr / scale);
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
 		if (run.tracers) run.particles.draw(ctx, scale, dpr);
 
 		ctx.setTransform(scale, 0, 0, scale, 0, 0);
@@ -95,6 +100,21 @@ class CanvasRenderer {
 			}
 			this.outlineCurrent(ctx, dpr);
 		}
+	}
+
+	/** Thin enough to read the field below. */
+	roofs(ctx, px) {
+		const { hatch, eaves } = run.marks;
+		ctx.lineCap = "butt";
+		ctx.lineWidth = px;
+		ctx.strokeStyle = "rgb(0 0 0 / 0.45)";
+		ctx.stroke(hatch);
+		ctx.translate(px, px);
+		ctx.strokeStyle = "rgb(255 255 255 / 0.4)";
+		ctx.stroke(hatch);
+		ctx.translate(-px, -px);
+		ctx.lineCap = "square";
+		this.outline(ctx, eaves, 0.7 * px);
 	}
 
 	/** White line on a dark one, readable on every palette. */

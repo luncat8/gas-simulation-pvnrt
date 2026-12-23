@@ -1,4 +1,4 @@
-// owns: colour tables, colour ranges, painting a field into pixels, source/sink outlines
+// owns: colour tables, colour ranges, painting a field into pixels, source/sink and roof outlines
 // edit for: view modes, palettes, auto-range easing
 
 const MODES = {
@@ -7,7 +7,8 @@ const MODES = {
 	speed: { label: "Speed", unit: "cells/s" },
 	direction: { label: "Direction", unit: "°" },
 	friction: { label: "Friction field", unit: "1/s" },
-	heat: { label: "Heating / cooling field", unit: "K/s" },
+	heat: { label: "Heating field", unit: "K/s" },
+	ground: { label: "Ground", unit: "K" },
 };
 
 // ---- colour tables: value -> packed RGBA, built once ----
@@ -38,6 +39,8 @@ const hueTable = Uint32Array.from({ length: HUES * SHADES }, (_, i) => {
 	return pack(ch(5), ch(3), ch(1));
 });
 
+const COOL_TO_WARM = table("c4e6ff 3f86e6 0e1013 dd5230 ffdca6");
+
 const TABLES = {
 	pressure: table("440154 472d7b 3b528b 2c728e 21918c 28ae80 5ec962 addc30 fde725"),
 	temperature: table("000004 1b0c41 4a0c6b 781c6d a52c60 cf4446 ed6925 fb9b06 f7d13d fcffa4"),
@@ -47,7 +50,8 @@ const TABLES = {
 	direction: hueTable,
 	// Green accelerates, violet resists. Bent around zero so that weak friction shows next to walls.
 	friction: table("c9ffe2 2fc48a 0e1013 8d55d6 ecd2ff", (t) => 0.5 + 0.5 * Math.sign(2 * t - 1) * Math.pow(Math.abs(2 * t - 1), 0.4)),
-	heat: table("c4e6ff 3f86e6 0e1013 dd5230 ffdca6"), // blue cools, red heats
+	heat: COOL_TO_WARM,
+	ground: COOL_TO_WARM,
 };
 
 /** CSS gradient that matches a table, for the legend. */
@@ -104,7 +108,19 @@ function paintField(mode, g, range, px, seen) {
 	else if (mode === "pressure") paintLinear(g, g.U, R, range, TABLES.pressure, px, FREE, seen);
 	else if (mode === "temperature") paintLinear(g, g.T, 1, range, TABLES.temperature, px, FILLED, seen);
 	else if (mode === "friction") paintLinear(g, g.fric, g.par.fricRate, range, TABLES.friction, px, ALL, seen);
+	else if (mode === "ground") paintLinear(g, g.ground, 1, range, TABLES.ground, px, ALL, seen);
+	else if (g.par.sky) paintLinear(g, wholeMap(g), 1, range, TABLES.heat, px, ALL, seen);
 	else paintLinear(g, g.heat, g.par.heatRate, range, TABLES.heat, px, ALL, seen);
+}
+
+let whole = new Float32Array(0);
+
+/** Painted map plus sun and sky. Worked out for the picture, so a new roof shows while paused. */
+function wholeMap(g) {
+	if (whole.length !== g.heat.length) whole = new Float32Array(g.heat.length);
+	const { daylight } = g;
+	for (let i = 0; i < whole.length; i++) whole[i] = g.mapAt(i, daylight);
+	return whole;
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
@@ -163,24 +179,48 @@ function paintDirection(g, hi, px) {
 		}
 }
 
-/** Outline of source and sink cells in cell units, a fill for the sinks, and the source cells. */
+/** Add the sides of cell x, y where the layer changes to the path. */
+function traceEdges(path, layer, i, W, x, y) {
+	const side = (other, x0, y0, x1, y1) => {
+		if (layer[other] === layer[i]) return;
+		path.moveTo(x0, y0);
+		path.lineTo(x1, y1);
+	};
+	side(i - W, x, y, x + 1, y);
+	side(i + W, x, y + 1, x + 1, y + 1);
+	side(i - 1, x, y, x, y + 1);
+	side(i + 1, x + 1, y, x + 1, y + 1);
+}
+
+/** Diagonal lines over the roofs, equally far apart on every grid. */
+function hatch(g) {
+	const { N, W, roof } = g, lines = new Path2D(), step = N / 32;
+	for (let d = step - 1; d < 2 * N - 1; d += step) {
+		const last = Math.min(N - 1, d);
+		let from = -1;
+		for (let x = Math.max(0, d - N + 1); x <= last + 1; x++) {
+			const covered = x <= last && roof[(d - x + 1) * W + x + 1];
+			if (covered && from < 0) from = x;
+			if (covered || from < 0) continue;
+			lines.moveTo(from, d - from + 1);
+			lines.lineTo(x, d - x + 1);
+			from = -1;
+		}
+	}
+	return lines;
+}
+
+/** In cell units: outline of source and sink cells, a fill for the sinks, the source cells, and the roofs. */
 function markers(g) {
-	const { N, W, type } = g, outline = new Path2D(), sinks = new Path2D(), sources = [];
+	const { N, W, type, roof } = g, outline = new Path2D(), sinks = new Path2D(), sources = [], eaves = new Path2D();
 	for (let y = 0; y < N; y++)
 		for (let x = 0; x < N; x++) {
 			const i = (y + 1) * W + x + 1, k = type[i];
+			if (roof[i]) traceEdges(eaves, roof, i, W, x, y);
 			if (k !== SOURCE && k !== SINK) continue;
 			if (k === SINK) sinks.rect(x, y, 1, 1);
 			else sources.push(i);
-			const edge = (other, x0, y0, x1, y1) => {
-				if (other === k) return;
-				outline.moveTo(x0, y0);
-				outline.lineTo(x1, y1);
-			};
-			edge(type[i - W], x, y, x + 1, y);
-			edge(type[i + W], x, y + 1, x + 1, y + 1);
-			edge(type[i - 1], x, y, x, y + 1);
-			edge(type[i + 1], x + 1, y, x + 1, y + 1);
+			traceEdges(outline, type, i, W, x, y);
 		}
-	return { outline, sinks, sources };
+	return { outline, sinks, sources, eaves, hatch: hatch(g) };
 }

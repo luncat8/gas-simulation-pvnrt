@@ -2,6 +2,7 @@
 // edit for: run state, history recording, range updates, event names
 
 const SPEEDS = [1, 2, 4];
+const DAY_SWING = 0.35; // of the sun power: a little more than the ground moves to either side of its balance
 const HISTORY = { mean: 0, min: 1, max: 2, pin: 3, route: 4, per: 6 };
 
 class Run {
@@ -33,6 +34,7 @@ class Run {
 			direction: new ColorRange(),
 			friction: new ColorRange(),
 			heat: new ColorRange(),
+			ground: new ColorRange(),
 		};
 		this.load("noise", 64);
 	}
@@ -165,14 +167,28 @@ class Run {
 	}
 
 	updateRanges(dt) {
-		const g = this.gas, r = this.ranges;
+		const g = this.gas, r = this.ranges, { par } = g;
 		const spread = 3 * g.pDev;
 		r.pressure.follow(Math.max(g.pMin, g.pMean - spread), Math.min(g.pMax, g.pMean + spread), 0.04 * g.pMean + 0.01, dt);
-		r.temperature.follow(g.tMin, g.tMax, 20, dt);
 		r.speed.follow(0, g.sMax, 0.5, dt);
 		r.direction.follow(0, g.sMax, 0.5, dt);
-		const f = Math.max(0.1, this.fricPeak * g.par.fricRate), h = Math.max(1, this.heatPeak * g.par.heatRate);
+		const f = Math.max(0.1, this.fricPeak * par.fricRate), painted = this.heatPeak * par.heatRate;
 		r.friction.follow(-f, f, 0, dt);
+		if (par.sky) this.dayRanges(par.heatOn ? painted : 0, dt);
+		else {
+			r.temperature.follow(g.tMin, g.tMax, 20, dt);
+			r.heat.follow(-Math.max(1, painted), Math.max(1, painted), 0, dt);
+			r.ground.follow(g.gMin, g.gMax, 10, dt);
+		}
+	}
+
+	/** With day and night on, ranges hold the whole day: following it, they would make steady rooms change colour. */
+	dayRanges(painted, dt) {
+		const g = this.gas, r = this.ranges, { sun, cool, outdoor, day } = g.par, { balance } = g;
+		const swing = DAY_SWING * sun, d = Math.max(5, swing, g.gMax - balance, balance - g.gMin);
+		const h = Math.max(1, painted + (Math.max(Math.PI * sun, cool * (balance / T0) ** 4) + Math.abs(outdoor)) / day);
+		r.temperature.follow(Math.min(g.tMin, balance - swing), Math.max(g.tMax, balance + swing), 20, dt);
+		r.ground.follow(balance - d, balance + d, 0, dt);
 		r.heat.follow(-h, h, 0, dt);
 	}
 

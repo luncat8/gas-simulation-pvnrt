@@ -16,7 +16,9 @@ function probeCell() {
 		angle: ((Math.atan2(-vy, vx) * 180) / Math.PI + 360) % 360,
 		wall: Boolean(g.solid[i]),
 		friction: g.par.fricOn ? g.fric[i] * g.par.fricRate : 0,
-		heat: g.par.heatOn ? g.heat[i] * g.par.heatRate : 0,
+		heat: g.mapAt(i),
+		ground: g.ground[i],
+		roof: Boolean(g.roof[i]),
 		type: g.type[i],
 	};
 }
@@ -29,11 +31,12 @@ function setupStatus() {
 		const g = run.gas, c = probeCell();
 		const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
 		if (c) {
-			const kind = (c.wall ? ", wall" : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "");
+			const kind = (c.wall ? ", wall" : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
 			setText(
 				probeEl,
 				`Cell ${c.x}, ${c.y}${kind}: ${fmt(c.P)} kPa = ${c.n.toFixed(4)} mol × 8.314 × ${fmt(c.T)} K / 1 L, ` +
-				`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, heating ${fmt(c.heat)} K/s`,
+				`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, heating ${fmt(c.heat)} K/s` +
+				(g.par.sky ? `, ground ${fmt(c.ground)} K` : ""),
 			);
 		} else {
 			setText(probeEl, "Point at a view to read a cell.");
