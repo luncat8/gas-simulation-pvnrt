@@ -55,8 +55,14 @@ getObj().data().action()
 	main.js — owns boot/wiring. edit for load order, boot, wiring.
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
-	ui.js — owns <ui concern>. edit for <ui changes>.
-	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs.
+	gas.js — owns the solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and constants.
+	run.js — owns the running simulation of a page. edit for scenes, restart, tick order. `actors` are what the player built and what moves in it.
+	playback.js — owns scene buttons, pause, step, restart, speed, tracers of both pages. header.js: grid and momentum of index.html.
+	panels.js — owns the views: markup, picker, legend, tools per field. pointer.js: strokes; a `builder` takes them over on build.html.
+	build.js — owns boot of build.html. build.css: its layout; everything else is in style.css.
+	house.js — owns what the player built: placing rules, doors, transfer into `type` and devices, power in use. The only writer of SOLID on build.html.
+	creatures.js — owns walking. house-scenes.js: starting house as data. house-view.js: symbols. palette.js: tools, settings, clicks and drags.
+	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; its own house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
 - moves are pure moves: contiguous ranges, snap to enclosing declarations, no behavior change.

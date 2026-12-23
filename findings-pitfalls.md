@@ -30,6 +30,11 @@
 - Look at the page at 1280x720 to 1440x800: a view is only 304 px wide there, which leaves 120 px for its name beside the legend.
 - No browser in the sandbox: `npm i puppeteer-core @sparticuz/chromium` in `/tmp`, unpack its `al2023`, `fonts` and `swiftshader` archives, set `LD_LIBRARY_PATH` to the `lib` folder of `al2023` in every shell call. Copy the fonts to `/tmp/fonts` and set `FONTCONFIG_PATH` to it, and `HOME` to a writable folder, otherwise the page crashes with "Navigating frame was detached". It opens `file://` pages.
 
+## Creatures
+
+- Right-hand rule: a creature that has the wall on its left must turn back in a corner, not right. Turning right it follows the wall with the wrong hand for ever and passes every door.
+- In the open a creature walks to the outdoor ring and circles the plot. Start it facing a wall.
+
 ## Browser globals
 
 - In classic scripts `class Range`, `class History` and `const history` load without error and hide the browser's own. `const top` is an error.
