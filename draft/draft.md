@@ -48,11 +48,12 @@ L increase, r decrease. 10cells brush size.
 
 ### temperature source (heating / cooling) and friction view:
 
-- map of heat/cooling rate.
+- map of heat/cooling rate. K/s source. 
 - map of movement friction. friction change how fast gas movement. negative friction mean acceleration field
 
 L increase, r decrease. 10cells brush size.
 
+zero cells are off influence.
 
 checkbox to enable map, buttons to generate 2d noise or set flat. slider 'rate' work as global multiplier for the map.
 
