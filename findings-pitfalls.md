@@ -6,6 +6,7 @@
 - Classic script scope is as fast as function or module scope for the solver (16.0 vs 16.0 ms per tick at 256).
 - The same code differs by up to 10% between runs a minute apart. Alternate the targets, use fresh processes and take the fastest round; that brings it below 5%.
 - `heapUsed` before and after a loop reads far too low once a garbage collection falls into the window: 170 instead of 5005 heap numbers per tick. Use a window of a few hundred kB, or `HeapProfiler` sampling with collected objects included.
+- Times in `root.log` only compare on the machine that wrote it: another sandbox was 20 to 48% slower with identical code. Unpack the old commit with `git archive <commit> | tar -x -C /tmp/base` and alternate both.
 - `Math.hypot` boxes its arguments and result, 80 bytes per call. `Math.sqrt(x * x + y * y)` allocates nothing and made the tracers 11% faster.
 - The colour ranges ease in real time, also while paused. Compare pictures only after 30 s of pause and after the same number of ticks.
 - `vm.createContext` intercepts global lookups. Use `vm.runInThisContext`.
@@ -19,6 +20,14 @@
 - Friction just below `WALL` is not a wall: a room at double pressure behind 1999 1/s is empty of its excess within a minute, at 2000 it loses nothing. Block advection on the first substep after a wall edit, before stale velocities can carry gas through it.
 - Still gas hardly conducts heat: one heater cell held at 350 K warms a closed 16x16 room by 3 K per minute. `conduct` controls gas mixing and is capped at `0.2 / dt`; wall faces stay at `WALL_CONDUCTION`, so stronger mixing does not make walls leak.
 - The outer ghost face must not conduct: it can leak heat after a direct edit before the ghost rim is refreshed. Zero both advection and conduction there.
+- An exchange that is slow against a tick (ground and air, 1 per second) belongs in one pass per tick. In every substep it cost 11 to 15% instead of 4 to 8%, for the same result.
+- A roofed room is only steady when it starts at `balance`: walls conduct, so any other start drifts towards the outdoors.
+
+## Page
+
+- Colour ranges that follow a daily cycle make steady rooms change colour. Ranges with day and night on hold the whole day.
+- Look at the page at 1280x720 to 1440x800: a view is only 304 px wide there, which leaves 120 px for its name beside the legend.
+- No browser in the sandbox: `npm i puppeteer-core @sparticuz/chromium` in `/tmp`, unpack its `al2023`, `fonts` and `swiftshader` archives, set `LD_LIBRARY_PATH` to the `lib` folder of `al2023` in every shell call. It opens `file://` pages.
 
 ## Browser globals
 

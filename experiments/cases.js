@@ -81,10 +81,10 @@ function benchAllocation(momentum) {
 function benchHouse() {
 	const gas = house64(new Gas(64, { ...DEFAULTS }), SOLID, AIR), count = 100;
 	ticks(gas, 300);
-	report("house_64_state_hash", hash(gas.n, gas.U, gas.u, gas.v));
-	report("house_64_devices_hash", hash(gas.devices.used));
-	report("house_64_tick_ms", fastest(() => ticks(gas, 30)) / 30);
-	report("house_64_heap_numbers", heapNumbers(() => ticks(gas, count), count));
+	report("devices_64_state_hash", hash(gas.n, gas.U, gas.u, gas.v));
+	report("devices_64_devices_hash", hash(gas.devices.used));
+	report("devices_64_tick_ms", fastest(() => ticks(gas, 30)) / 30);
+	report("devices_64_heap_numbers", heapNumbers(() => ticks(gas, count), count));
 }
 
 function benchTracers() {

@@ -54,6 +54,7 @@ getObj().data().action()
 - keep this map updated when ownership changes:
 	main.js — owns boot/wiring. edit for load order, boot, wiring.
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
+	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
 	ui.js — owns <ui concern>. edit for <ui changes>.
 	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
@@ -138,6 +139,8 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
 the root is the live implementation; `experiments/logs/root.log` is the solver baseline. Run `node experiments/bench.js root` to renew it when a plan calls for a change in existing scenes.
+Compare hashes with it, times only on one machine.
+next plan: `0.4.0-plan.md` (`build.html`). It loads `outdoors.js` too, so it needs the ids `opt-sky`, `sky-time` and `outdoors`.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
