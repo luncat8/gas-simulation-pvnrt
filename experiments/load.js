@@ -17,8 +17,8 @@ const TARGETS = {
 	},
 	root: {
 		dir: ".",
-		files: ["gas.js", "devices.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
-		exports: "({ Gas, Devices, R, TICK, P0, T0, T_MIN, SOURCE, SINK, SOLID, AIR, HEATER, BLOWER, CV, GROUND, WALL_CONDUCTION, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
+		files: ["gas.js", "devices.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js", "creatures.js", "house.js", "house-scenes.js"],
+		exports: "({ Gas, Devices, R, TICK, P0, T0, T_MIN, SOURCE, SINK, SOLID, AIR, HEATER, BLOWER, CV, GROUND, WALL_CONDUCTION, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter, House, Creatures, PowerMeter, HOUSE_SCENES, trace })",
 	},
 };
 
