@@ -3,7 +3,13 @@
 
 const $ = (id) => document.getElementById(id);
 
-const run = new Run(SCENES, "noise");
+// The root page runs either solver; the header switches between them. Water has no house, devices or day/night.
+const SOLVERS = {
+	gas: { label: "Gas", Solver: Gas, scenes: SCENES, defaults: DEFAULTS, first: "noise", load: loadScene },
+	liquid: { label: "Liquid", Solver: Water, scenes: WATER_SCENES, defaults: WATER_DEFAULTS, first: "noise", load: loadWaterScene },
+};
+
+const run = new Run(SOLVERS, "gas");
 const perf = new PerfMeter();
 const pointer = new Pointer();
 const renderer = new CanvasRenderer();

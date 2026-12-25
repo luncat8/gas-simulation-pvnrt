@@ -17,13 +17,13 @@ const TARGETS = {
 	},
 	root: {
 		dir: ".",
-		files: ["gas.js", "devices.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js", "creatures.js", "house.js", "house-scenes.js"],
+		files: ["constants.js", "gas.js", "devices.js", "scene-maps.js", "scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js", "creatures.js", "house.js", "house-scenes.js"],
 		exports: "({ Gas, Devices, R, TICK, P0, T0, T_MIN, SOURCE, SINK, SOLID, AIR, HEATER, BLOWER, CV, GROUND, WALL_CONDUCTION, BRUSH, WALL, MIN_FRICTION, OCCUPIED, DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter, House, Creatures, PowerMeter, HOUSE_SCENES, trace })",
 	},
 	water: {
 		dir: ".",
-		files: ["prototype/water-solver/water.js", "prototype/water-solver/scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
-		exports: "({ Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, AIR, BRUSH, WALL, MIN_FRICTION, OCCUPIED, MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
+		files: ["constants.js", "water.js", "scene-maps.js", "water-scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
+		exports: "({ Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, AIR, BRUSH, WALL, MIN_FRICTION, MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, DEFAULTS: WATER_DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES: WATER_SCENES, loadScene: loadWaterScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
 	},
 };
 

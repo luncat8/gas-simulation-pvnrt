@@ -52,15 +52,17 @@ getObj().data().action()
 - relevance is decided from head -12. never read a full file just to learn what it is.
 
 - keep this map updated when ownership changes:
-	main.js — owns boot/wiring. edit for load order, boot, wiring.
+	main.js — owns boot/wiring and the solver modes table (gas|liquid). edit for load order, boot, modes.
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
-	gas.js — owns the solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and constants.
-	prototype/water-solver/water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and constants.
-	prototype/water-solver/scenes.js — owns water defaults and the noise/flat/maze scenes. edit for scene parameters and route fixtures.
-	prototype/water-solver/main.js — owns water prototype globals and boot wiring. edit for solver construction and page setup.
-	run.js — owns the running simulation of a page. edit for scenes, restart, tick order. `actors` are what the player built and what moves in it.
-	playback.js — owns scene buttons, pause, step, restart, speed, tracers of both pages. header.js: grid and momentum of index.html.
+	constants.js — owns the constants shared by both solvers (cell types, TICK, T0, T_MIN, WALL, drag, boost). edit for shared constants.
+	scene-maps.js — owns seeded noise, map helpers and the maze generator shared by both scene builders. edit for noise params, map helpers, maze.
+	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
+	water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and water constants.
+	scenes.js — owns gas defaults and the noise/flat/maze/house scenes. edit for gas scene parameters.
+	water-scenes.js — owns liquid defaults and the noise/flat/maze scenes. edit for liquid scene parameters and route fixtures.
+	run.js — owns the running simulation of a page and its solver modes (the gas|liquid switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.
+	playback.js — owns scene buttons (rebuilt on a solver switch), pause, step, restart, speed, tracers. header.js: solver switch, grid and momentum of index.html.
 	panels.js — owns the views: markup, picker, legend, tools per field. pointer.js: strokes; a `builder` takes them over on build.html.
 	build.js — owns boot of build.html. build.css: its layout; everything else is in style.css.
 	house.js — owns what the player built: placing rules, doors, transfer into `type` and devices, power in use. The only writer of SOLID on build.html.
@@ -147,9 +149,8 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-the root is the live gas implementation; `experiments/logs/root.log` is the solver baseline. Run `node experiments/bench.js root` to renew it when a plan calls for a change in existing scenes.
-Compare hashes with it, times only on one machine.
-`prototype/water-solver/` is the isolated 0.5.0 incompressible-water prototype; root `index.html` remains gas. The next decision is real-browser/manual validation, then a separate promote/keep/discard gate.
+the root runs a `gas | liquid` switch; `experiments/logs/root.log` and `experiments/logs/water.log` are the two solver baselines. Run `node experiments/bench.js root water` to renew them; compare hashes with them, times only on one machine.
+`gas.js` and `water.js` share `constants.js` and `scene-maps.js` so both load in one page; `run.gas.liquid` selects the water path through the shared GUI. The header switch calls `run.setMode`, which rebuilds the solver and reloads the scene.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.

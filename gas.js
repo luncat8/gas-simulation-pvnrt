@@ -17,26 +17,10 @@
 // a few cells with a safety margin can replace them.
 
 const R = 8.314; // J/(mol K) = kPa L/(mol K)
-const TICK = 1 / 60; // fixed step, s
 const P0 = 101.3; // kPa
-const T0 = 300; // K
-const T_MIN = 50; // K. Cooling stops here: a real gas would liquefy and PV = nRT would not hold
-const SOURCE = 1;
-const SINK = 2;
-const SOLID = 3;
-const AIR = 4;
-const BRUSH = 5; // brush radius, cells
-const WALL = 2000; // 1/s of friction, times the rate: a cell this rough is a solid wall
-// The friction brush may not paint stronger acceleration than this. It is as strong as the map's
-// peak (next to walls, thousands), and the time step cannot follow an acceleration like that.
-const MIN_FRICTION = -30; // 1/s
-
-const CFL = 0.55; // max cells a sound wave may cross per substep, unstable from about 0.6
-const MAX_SUB = 16; // beyond this the simulation slows down instead of going unstable
 const EMPTY = 1e-12; // mol, treated as vacuum
 const OCCUPIED = 1e-5; // mol, cells thinner than this do not affect the displayed range
 const ISO = 1 / 12; // side-row weight that makes the pressure gradient direction-neutral (9-point)
-const DRAG = 0.5; // 1/s, background drag so sloshing in a closed box dies out
 const VISCOSITY = 0.5; // cells^2/s
 const SHEAR = 0.35; // extra viscosity where velocity changes sharply (shocks, jets)
 const BULK = 0.03; // damping of compression waves
@@ -44,7 +28,6 @@ const WALL_CONDUCTION = 0.1; // heat transfer through a wall face, independent o
 const CV = 2.5 * R; // J/(mol K), two-atom gas
 const GROUND = 2; // heat held by the ground of a cell, in multiples of its air at P0, T0
 const GROUND_N = (GROUND * P0) / (R * T0); // the same as moles of gas
-const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
 
 // Momentum off: the pressure gradient alone sets the velocity, as in gas seeping through a porous
 // bed. Pressure then spreads by diffusion, which an explicit step can only follow up to a limit.
@@ -54,6 +37,7 @@ const SPREAD = 0.15; // cells^2 of pressure diffusion per substep in open gas, s
 const SPREAD_MAX = 0.22; // the same for any face (hot gas, negative friction), flickers from 0.28
 
 class Gas {
+	static CFL = 0.55; // max cells a sound wave may cross per substep, unstable from about 0.6
 	// Statistics of the last substep. Pressure skips pinned cells, the others skip vacuum.
 	pMin = P0;
 	pMax = P0;
@@ -163,7 +147,7 @@ class Gas {
 		// Stability depends on temperature only, never on pressure: c2 is the speed of sound squared.
 		const { momentum, sky, soak, srcT, airT } = this.par;
 		const c2 = R * Math.max(this.hottest, srcT, this.devices.hot, this.gMax, sky ? 0 : airT);
-		const longest = momentum ? CFL / Math.sqrt(c2) : (SPREAD * SLOWDOWN * OPEN) / c2;
+		const longest = momentum ? Gas.CFL / Math.sqrt(c2) : (SPREAD * SLOWDOWN * OPEN) / c2;
 		const sub = (this.sub = Math.min(MAX_SUB, Math.ceil(TICK / longest)));
 		// Without momentum the limit on each face takes over from here, so time need not slow down.
 		this.dt = momentum ? Math.min(TICK / sub, longest) : TICK / sub;

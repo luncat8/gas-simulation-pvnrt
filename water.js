@@ -5,23 +5,7 @@
 // Cell i has T and p; u[i] is the right face and v[i] the bottom face, in cells/s.
 // Every pass reads a snapshot and writes reusable typed arrays, so cell order cannot bias a pass.
 
-const TICK = 1 / 60;
-const T0 = 300;
-const T_MIN = 50;
-const SOURCE = 1;
-const SINK = 2;
-const SOLID = 3;
-const AIR = 4;
-const BRUSH = 5;
-const WALL = 2000;
-const MIN_FRICTION = -30;
-const OCCUPIED = 0;
-
-const CFL = 0.45;
-const MAX_SUB = 16;
 const MAX_SPEED = 30;
-const DRAG = 0.5;
-const BOOST = 60;
 // Jacobi sweeps on this grid: 16 costs ~30% less than 32 and leaves the same divergence (6e-3 at 256).
 // Red-black SOR converged in fewer sweeps but cost more per sweep and blew up below eight.
 const PRESSURE_ITERS = 16;
@@ -31,6 +15,7 @@ const MAX_SOURCE_CURRENT = 8;
 const MAX_FLOW = 40;
 
 class Water {
+	static CFL = 0.45;
 	liquid = true;
 	pMin = 0;
 	pMax = 0;
@@ -164,7 +149,7 @@ class Water {
 		this.prepareDepletion();
 		this.warmGround();
 		const diffusion = Math.max(this.par.viscosity || 0, this.par.conduct || 0);
-		let longest = CFL / Math.max(this.sMax, 0.001);
+		let longest = Water.CFL / Math.max(this.sMax, 0.001);
 		if (diffusion > 0) longest = Math.min(longest, 0.2 / diffusion);
 		const sub = (this.sub = Math.max(1, Math.min(MAX_SUB, Math.ceil(TICK / longest))));
 		this.dt = TICK / sub;

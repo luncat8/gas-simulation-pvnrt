@@ -1,22 +1,10 @@
-// owns: water defaults, seeded noise and the noise/flat/maze scenes
-// edit for: scene parameters, maps and route fixtures
+// owns: seeded noise, shared map helpers and the maze generator used by scene builders
+// edit for: noise parameters, map helpers, the maze
 
-const DEFAULTS = {
-	momentum: true,
-	depletion: 0.01,
-	sinkSource: 8,
-	srcT: 300,
-	fricOn: true,
-	fricRate: 1,
-	soak: 0.2,
-	conduct: 0.1,
-	viscosity: 0.05,
-	sky: false,
-};
+const FRICTION_NOISE = { amp: 5, bias: 2 }; // 1/s, so roughly a third of the map accelerates
+const GROUND_NOISE = { amp: 100, bias: T0 }; // K
 
-const FRICTION_NOISE = { amp: 5, bias: 2 };
-const GROUND_NOISE = { amp: 100, bias: T0 };
-
+/** Seeded generator: same seed, same map. */
 function mulberry32(seed) {
 	return () => {
 		seed = (seed + 0x6d2b79f5) | 0;
@@ -26,8 +14,7 @@ function mulberry32(seed) {
 	};
 }
 
-/** Keep this generator identical to scenes.js: friction and ground are shared GUI maps. */
-/** Scaled to floor .. bias + amp; the floor defaults to bias - amp. */
+/** Smooth 2D gradient noise, scaled to exactly floor .. bias + amp; the floor defaults to bias - amp. */
 function noise(map, N, seed, amp, bias, floor = bias - amp) {
 	const W = N + 2, rnd = mulberry32(seed);
 	const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
@@ -58,6 +45,7 @@ function noise(map, N, seed, amp, bias, floor = bias - amp) {
 	for (let i = 0; i < map.length; i++) map[i] = floor + ((map[i] - lo) / (hi - lo)) * (bias + amp - floor);
 }
 
+/** Square of source or sink cells centred on x, y (0..1). size is in cells of the 64 grid. */
 function block(g, x, y, size, type) {
 	const s = (size * g.N) / 64, cells = [];
 	const x0 = Math.round(x * g.N - s / 2), y0 = Math.round(y * g.N - s / 2);
@@ -67,6 +55,7 @@ function block(g, x, y, size, type) {
 	return Int32Array.from(cells);
 }
 
+/** Cells along a polyline given in cell units, about one cell apart. */
 function routeCells(g, points) {
 	const cells = [];
 	for (let k = 1; k < points.length; k++) {
@@ -79,19 +68,25 @@ function routeCells(g, points) {
 	return Int32Array.from(cells);
 }
 
-const ROOMS = 8;
-const MAZE_ROWS = 7;
-const MAZE_WALL = 4000;
-const MAZE_GROUND = 100;
-const MAZE_SOAK = 0.06;
-const LANE_FRICTION = 35;
+const ROOMS = 8; // rooms across the box
+const MAZE_ROWS = 7; // the maze takes the top seven eighths, the direct lane the last one
+const MAZE_WALL = 4000; // 1/s, solid (see WALL)
+const MAZE_GROUND = 100; // K
+const MAZE_SOAK = 0.06; // 1/s on the 64 grid
+const LANE_FRICTION = 35; // 1/s on the 64 grid. Finer grids make the lane longer, so it drags less
 
+/**
+ * Perfect maze (exactly one open way between any two rooms) above one straight lane with friction.
+ * Returns the room centres along the way from the top left to the bottom right room of the maze,
+ * and the two ends of the lane.
+ */
 function maze(g, seed) {
 	const { N, W, fric } = g, rnd = mulberry32(seed);
-	const pitch = N / ROOMS, half = pitch / 8;
+	const pitch = N / ROOMS, half = pitch / 8; // walls are a quarter of the room pitch
 	const open = (x0, y0, x1, y1, friction = 0) => {
 		for (let y = y0; y < y1; y++) fric.fill(friction, (y + 1) * W + x0 + 1, (y + 1) * W + x1 + 1);
 	};
+	// Room rectangle; the outer rooms reach the edge of the box, the bottom row ends above the lane.
 	const left = (x) => (x ? x * pitch + half : 0);
 	const right = (x) => (x < ROOMS - 1 ? (x + 1) * pitch - half : N);
 	const top = (y) => (y ? y * pitch + half : 0);
@@ -102,6 +97,7 @@ function maze(g, seed) {
 	};
 	const goal = ROOMS * MAZE_ROWS - 1;
 	let way = [];
+
 	fric.fill(MAZE_WALL);
 	const seen = new Uint8Array(ROOMS * MAZE_ROWS), stack = [0];
 	seen[0] = 1;
@@ -117,63 +113,16 @@ function maze(g, seed) {
 			continue;
 		}
 		const next = options[(rnd() * options.length) | 0], nx = next % ROOMS, ny = (next / ROOMS) | 0;
+		// One rectangle over both rooms also opens the wall between them.
 		open(left(Math.min(x, nx)), top(Math.min(y, ny)), right(Math.max(x, nx)), bottom(Math.max(y, ny)));
 		seen[next] = 1;
 		stack.push(next);
-		if (next === goal) way = stack.slice();
+		if (next === goal) way = stack.slice(); // the stack is the way from the first room to this one
 	}
 	const laneTop = MAZE_ROWS * pitch + half, laneY = (laneTop + N) / 2;
 	open(0, laneTop, N, N, (LANE_FRICTION * 64) / N);
-	return { way: way.map(centre), lane: [[centre(0)[0], laneY], [centre(goal)[0], laneY]] };
-}
-
-const SCENES = {
-	noise: {
-		label: "Noise maps",
-		build(g) {
-			const scale = 64 / g.N;
-			noise(g.fric, g.N, 35, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
-			noise(g.ground, g.N, 21, GROUND_NOISE.amp, GROUND_NOISE.bias);
-			g.held.fill(1);
-			block(g, 0.23, 0.31, 1, SOURCE);
-			block(g, 0.75, 0.68, 1, SOURCE);
-			block(g, 0.8, 0.2, 1, SINK);
-			// Ambient drain scales with the cell count, so keep the flow speed of the 64 grid.
-			return { par: { depletion: 0.004 * scale }, pin: [0.5, 0.5] };
-		},
-	},
-	flat: {
-		label: "Flat",
-		build(g) {
-			const scale = 64 / g.N;
-			block(g, 0.3, 0.5, 2, SOURCE);
-			block(g, 0.75, 0.5, 2, SINK);
-			return { par: { depletion: 0.002 * scale }, pin: [0.5, 0.375] };
-		},
-	},
-	maze: {
-		label: "Maze",
-		build(g) {
-			const scale = 64 / g.N;
-			const { way, lane } = maze(g, 6);
-			g.ground.fill(MAZE_GROUND);
-			g.held.fill(1);
-			const routes = [["Maze", way], ["Direct lane", lane]].map(([name, points]) => {
-				const [[ax, ay], [bx, by]] = [points[0], points[points.length - 1]];
-				const source = block(g, ax / g.N, ay / g.N, 2, SOURCE), sink = block(g, bx / g.N, by / g.N, 2, SINK);
-				return { name, source, sink, path: routeCells(g, points) };
-			});
-			return { par: { depletion: 0.003 * scale, soak: MAZE_SOAK * scale, srcT: 500 }, routes };
-		},
-	},
-};
-
-function loadScene(g, id, scenes = SCENES) {
-	g.reset();
-	g.par = { ...DEFAULTS, momentum: g.par.momentum };
-	const setup = scenes[id].build(g);
-	Object.assign(g.par, setup.par);
-	g.markSolid();
-	g.measureGround();
-	return setup;
+	return {
+		way: way.map(centre),
+		lane: [[centre(0)[0], laneY], [centre(goal)[0], laneY]],
+	};
 }

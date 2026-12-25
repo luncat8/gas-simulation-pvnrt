@@ -35,7 +35,10 @@ function setupOutdoors() {
 	const strip = $("outdoors"), check = $("opt-sky"), clock = $("sky-time");
 	const shows = OUTDOOR_SLIDERS.map((slider) => outdoorSlider(strip, slider));
 
-	const tell = () => setText(clock, `${timeOfDay(run.gas.phase)}, outdoors settles near ${run.gas.balance.toFixed(0)} K`);
+	// Day and night is gas-only: liquid has no phase or balance, so the clock stays blank.
+	const tell = () => {
+		if (run.gas.par.sky) setText(clock, `${timeOfDay(run.gas.phase)}, outdoors settles near ${run.gas.balance.toFixed(0)} K`);
+	};
 	const sync = () => {
 		const { sky } = run.gas.par;
 		check.checked = sky;

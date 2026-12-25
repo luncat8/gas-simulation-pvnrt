@@ -334,6 +334,12 @@ function setupPanels(container, views) {
 			if (run.gas.liquid && !toolsPressure.hidden) syncNum(srcPInput, run.gas.sourceCurrent);
 		});
 		run.on("hud", updateLegend);
+		// A solver switch relabels the pickers and swaps the pressure palette.
+		run.on("mode", () => {
+			for (const opt of picker.options) opt.textContent = modeLabel(opt.value, run.gas.liquid);
+			updateLegendBar();
+			updateLegend();
+		});
 	}
 
 	if (views) return panels;

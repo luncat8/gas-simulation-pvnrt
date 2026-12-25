@@ -1,0 +1,17 @@
+// owns: constants shared by the gas and liquid solvers
+// edit for: shared physical, cell-type and solver constants
+
+// Cell and face constants are identical in gas.js and water.js, so both solvers can load in one page.
+const TICK = 1 / 60; // fixed step, s
+const T0 = 300; // K
+const T_MIN = 50; // K, cooling stops here
+const SOURCE = 1;
+const SINK = 2;
+const SOLID = 3;
+const AIR = 4;
+const BRUSH = 5; // brush radius, cells
+const WALL = 2000; // 1/s of friction, times the rate: a cell this rough is a solid wall
+const MIN_FRICTION = -30; // 1/s
+const MAX_SUB = 16; // beyond this the simulation slows down instead of going unstable
+const DRAG = 0.5; // 1/s, background drag so sloshing dies out
+const BOOST = 60; // cells/s, speed at which negative friction stops accelerating

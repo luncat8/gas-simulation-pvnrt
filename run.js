@@ -21,12 +21,17 @@ class Run {
 	setup = null; // what the scene returned
 	actors = null; // what is built and moves in the gas: load(setup), restart(), step(dt)
 	marks = null;
-	listeners = { load: new Set(), change: new Set(), hud: new Set() };
+	listeners = { load: new Set(), change: new Set(), hud: new Set(), mode: new Set() };
 
-	constructor(scenes, first, Solver = Gas, defaults = DEFAULTS) {
-		this.scenes = scenes;
-		this.Solver = Solver;
-		this.gas = new Solver(64, { ...defaults });
+	constructor(modes, mode) {
+		this.modes = modes;
+		this.mode = mode;
+		const m = modes[mode];
+		this.Solver = m.Solver;
+		this.scenes = m.scenes;
+		this.defaults = m.defaults;
+		this.loadScene = m.load;
+		this.gas = new m.Solver(64, { ...m.defaults });
 		this.history = new RunHistory(2 * HISTORY.per);
 		this.particles = new Particles();
 		this.clock = new Clock();
@@ -39,7 +44,22 @@ class Run {
 			friction: new ColorRange(),
 			ground: new ColorRange(),
 		};
-		this.load(first, 64);
+		this.load(m.first, 64);
+	}
+
+	/** Switch solver. Grid size and momentum carry over; a scene the new mode lacks falls back to its first. */
+	setMode(mode) {
+		if (mode === this.mode || !this.modes[mode]) return;
+		const N = this.gas.N, momentum = this.gas.par.momentum;
+		this.mode = mode;
+		const m = this.modes[mode];
+		this.Solver = m.Solver;
+		this.scenes = m.scenes;
+		this.defaults = m.defaults;
+		this.loadScene = m.load;
+		this.gas = new m.Solver(N, { ...m.defaults, momentum });
+		this.load(m.scenes[this.scene] ? this.scene : m.first, N);
+		this.emit("mode");
 	}
 
 	on(event, fn) {
@@ -55,7 +75,7 @@ class Run {
 	load(scene, N) {
 		if (this.gas.N !== N) this.gas = new this.Solver(N, this.gas.par);
 		this.pinning = false;
-		const setup = (this.setup = loadScene(this.gas, scene, this.scenes));
+		const setup = (this.setup = this.loadScene(this.gas, scene));
 		if (this.actors) this.actors.load(setup);
 		this.gas.markSolid();
 		if (this.scene !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;

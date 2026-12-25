@@ -3,13 +3,14 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Gas simulation</title>
+		<title>Gas and liquid simulation</title>
 		<link rel="stylesheet" href="style.css" />
 	</head>
 	<body>
 		<main class="app">
 			<header class="header">
-				<h1>Gas simulation</h1>
+				<h1>Gas and liquid simulation</h1>
+				<div role="group" aria-label="Solver" class="group" id="mode-group"></div>
 				<div role="group" aria-label="Scene" class="group" id="scene-group"></div>
 				<div role="group" aria-label="Grid" class="group" id="grid-group"></div>
 				<div role="group" aria-label="Playback" class="group">
@@ -18,12 +19,12 @@
 					<button type="button" class="btn" id="run-restart">Restart</button>
 				</div>
 				<div role="group" aria-label="Speed" class="group" id="speed-group"></div>
-				<span title="Off: gas has no inertia. It seeps down the pressure gradient, slower and without waves">
-					<label class="check">
-						<input type="checkbox" id="opt-momentum" checked />
-						Momentum
-					</label>
-				</span>
+			<span id="momentum-row" title="Off: gas has no inertia. It seeps down the pressure gradient, slower and without waves">
+				<label class="check">
+					<input type="checkbox" id="opt-momentum" checked />
+					Momentum
+				</label>
+			</span>
 				<span class="check-with-note">
 					<label class="check">
 						<input type="checkbox" id="opt-tracers" />
@@ -31,13 +32,13 @@
 					</label>
 					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
 				</span>
-				<span class="check-with-note">
-					<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs and held ground keep them away">
-						<input type="checkbox" id="opt-sky" />
-						Day and night
-					</label>
-					<span class="check-note" id="sky-time" hidden></span>
-				</span>
+			<span class="check-with-note" id="sky-row">
+				<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs and held ground keep them away">
+					<input type="checkbox" id="opt-sky" />
+					Day and night
+				</label>
+				<span class="check-note" id="sky-time" hidden></span>
+			</span>
 			</header>
 
 			<section class="outdoors" id="outdoors" aria-label="Outdoors" hidden></section>
@@ -116,9 +117,13 @@
 			</footer>
 		</main>
 
+		<script src="constants.js"></script>
 		<script src="gas.js"></script>
+		<script src="water.js"></script>
 		<script src="devices.js"></script>
+		<script src="scene-maps.js"></script>
 		<script src="scenes.js"></script>
+		<script src="water-scenes.js"></script>
 		<script src="particles.js"></script>
 		<script src="view.js"></script>
 		<script src="history.js"></script>

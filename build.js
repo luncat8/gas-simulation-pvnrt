@@ -3,7 +3,7 @@
 
 const $ = (id) => document.getElementById(id);
 
-const run = new Run(HOUSE_SCENES, "house");
+const run = new Run({ gas: { label: "Gas", Solver: Gas, scenes: HOUSE_SCENES, defaults: DEFAULTS, first: "house", load: loadScene } }, "gas");
 const house = new House(run.gas);
 run.act(house);
 const perf = new PerfMeter();

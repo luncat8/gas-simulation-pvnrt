@@ -10,12 +10,17 @@ function setupPlayback() {
 	const tracersCheck = $("opt-tracers");
 	const tracerHint = $("tracer-hint");
 
-	const sceneIds = Object.keys(run.scenes);
-	const sceneBtns = sceneIds.map((id) => {
-		const btn = makeButton(run.scenes[id].label, () => run.load(id, run.gas.N));
-		sceneGroup.appendChild(btn);
-		return { id, btn };
-	});
+	let sceneBtns = [];
+	const buildScenes = () => {
+		sceneGroup.replaceChildren();
+		sceneBtns = Object.keys(run.scenes).map((id) => {
+			const btn = makeButton(run.scenes[id].label, () => run.load(id, run.gas.N));
+			sceneGroup.appendChild(btn);
+			return { id, btn };
+		});
+	};
+	buildScenes();
+	run.on("mode", buildScenes);
 
 	const speedBtns = SPEEDS.map((v) => {
 		const btn = makeButton(`×${v}`, () => run.setSpeed(v));
