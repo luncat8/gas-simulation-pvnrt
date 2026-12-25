@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 
 const GRID = 128;
 const DEFAULT_VIEWS = ["head", "speed", "dye"];
-const PAR = { momentum: true, fricOn: true, fricRate: 1, deplete: 0.05, conduct: 0.1, dye0: 300, head0: 1 };
+const PAR = { momentum: true, fricOn: true, fricRate: 1, deplete: 0.01, conduct: 0.1, dye0: 300, head0: 1 };
 
 // Per-cell stroke effect; `s` is +1 for the tool and -1 for its reverse (right button or shift).
 const TOOLS = {

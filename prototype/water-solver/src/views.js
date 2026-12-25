@@ -82,7 +82,7 @@ class ViewPanel {
 
 	// Min and max over water cells only, then the range follows them with grow-fast, shrink-slow smoothing.
 	sample(water, view) {
-		const { N, W, solid } = water;
+		const { N, W, solid, type } = water;
 		const { n, vals, grey } = this;
 		let lo = Infinity, hi = -Infinity;
 		for (let y = 1; y <= N; y++)
@@ -91,7 +91,7 @@ class ViewPanel {
 				const v = view.value(water, i);
 				vals[k] = v;
 				grey[k] = solid[i];
-				if (solid[i]) continue;
+				if (solid[i] || type[i] === SOURCE) continue; // the hub's pile would hide the flow
 				if (v < lo) lo = v;
 				if (v > hi) hi = v;
 			}

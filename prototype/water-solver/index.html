@@ -52,6 +52,7 @@
 					<option value="flat">flat</option>
 					<option value="noise">noise</option>
 					<option value="maze">maze</option>
+					<option value="noise-source">noise + source</option>
 				</select>
 			</label>
 		</fieldset>
@@ -59,7 +60,7 @@
 		<fieldset>
 			<legend>Flow</legend>
 			<label>Depletion to source <span id="deplete-out"></span>
-				<input id="deplete" type="range" min="0" max="0.2" step="0.005">
+				<input id="deplete" type="range" min="0" max="0.05" step="0.001">
 			</label>
 			<label><input id="momentum" type="checkbox"> Momentum (inertia)</label>
 			<label><input id="fric-on" type="checkbox"> Friction on</label>

@@ -1,7 +1,9 @@
 // owns: starting scenes (flat, noise, maze) and the seeded friction noise they and the Noise button use
 // edit for: scene layouts, noise shape, maze channels and source place
 
-const SCENES = { flat: sceneFlat, noise: sceneNoise, maze: sceneMaze };
+const SCENES = { flat: sceneFlat, noise: sceneNoise, maze: sceneMaze, "noise-source": sceneNoiseSource };
+
+const SOURCE_CELL = { x: 6, y: 123 }; // lower-left corner; both source scenes place the hub here
 
 const MAZE_PERIOD = 20; // cells between maze walls
 const MAZE_WALL = 2; // cells thick
@@ -39,6 +41,14 @@ function sceneNoise(water) {
 	water.settle();
 }
 
+// Noise friction with the hub, to see the flow route depletion through the cheap cells.
+function sceneNoiseSource(water) {
+	water.reset();
+	fillNoiseFriction(water, 1);
+	water.type[(SOURCE_CELL.y) * water.W + SOURCE_CELL.x] = SOURCE;
+	water.settle();
+}
+
 // Serpentine channels of walls with one source in the last open corner.
 function sceneMaze(water) {
 	water.reset();
@@ -52,6 +62,6 @@ function sceneMaze(water) {
 				if (!inGap) fric[(y + 1) * W + x + 1] = WALL_FLOOR;
 			}
 	}
-	type[(N - 5) * W + 6] = SOURCE;
+	type[SOURCE_CELL.y * W + SOURCE_CELL.x] = SOURCE;
 	water.settle();
 }
