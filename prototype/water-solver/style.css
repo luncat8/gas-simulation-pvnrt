@@ -1,0 +1,20 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: #111; color: #ddd; }
+main { display: flex; gap: 16px; padding: 16px; align-items: flex-start; }
+#views { display: flex; gap: 12px; flex-wrap: wrap; flex: 1; }
+.view { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.view select { background: #222; color: #ddd; border: 1px solid #444; }
+.view canvas { width: 360px; height: 360px; image-rendering: pixelated; background: #000; cursor: crosshair; touch-action: none; }
+figcaption { color: #999; font-variant-numeric: tabular-nums; }
+#controls { width: 280px; flex-shrink: 0; }
+#controls h1 { font-size: 18px; margin: 0 0 8px; }
+#stats { color: #9c9; font-variant-numeric: tabular-nums; font-size: 12px; min-height: 1.4em; }
+fieldset { border: 1px solid #333; margin: 0 0 12px; padding: 8px 10px; }
+legend { color: #aaa; padding: 0 4px; }
+label { display: block; margin: 4px 0; }
+input[type=range] { width: 100%; }
+select, button { background: #222; color: #ddd; border: 1px solid #444; padding: 4px 8px; }
+button { cursor: pointer; }
+button:hover { background: #2c2c2c; }
+.row { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
+.hint { color: #888; font-size: 12px; margin: 6px 0 0; }
