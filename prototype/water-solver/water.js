@@ -22,7 +22,9 @@ const MAX_SUB = 16;
 const MAX_SPEED = 30;
 const DRAG = 0.5;
 const BOOST = 60;
-const PRESSURE_ITERS = 32;
+// Jacobi sweeps on this grid: 16 costs ~30% less than 32 and leaves the same divergence (6e-3 at 256).
+// Red-black SOR converged in fewer sweeps but cost more per sweep and blew up below eight.
+const PRESSURE_ITERS = 16;
 const PRESSURE_REG = 1e-4;
 const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
