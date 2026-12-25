@@ -1,16 +1,16 @@
-// owns: footer probe readout and mass balance status line
+// owns: footer probe readout and mass/volume balance status line
 // edit for: status text format, probed cell values
 
 function probeCell() {
 	if (!pointer.hover) return null;
 	const g = run.gas, x = Math.floor(pointer.hover.x), y = Math.floor(pointer.hover.y);
 	if (x < 0 || y < 0 || x >= g.N || y >= g.N) return null;
-	const i = (y + 1) * g.W + x + 1, vx = 0.5 * (g.u[i] + g.u[i - 1]), vy = 0.5 * (g.v[i] + g.v[i - g.W]);
+	const i = (y + 1) * g.W + x + 1, vx = 0.5 * (g.u[i] + g.u[i - 1]), vy = 0.5 * (g.v[i] + g.v[i - g.W]), liquid = Boolean(g.liquid);
 	return {
 		x,
 		y,
-		P: R * g.U[i],
-		n: g.n[i],
+		P: liquid ? g.p[i] : R * g.U[i],
+		n: liquid ? 1 : g.n[i],
 		T: g.T[i],
 		speed: Math.hypot(vx, vy),
 		angle: ((Math.atan2(-vy, vx) * 180) / Math.PI + 360) % 360,
@@ -29,23 +29,39 @@ function setupStatus() {
 	const massEl = $("status-mass");
 
 	const update = () => {
-		const g = run.gas, c = probeCell();
+		const g = run.gas, c = probeCell(), liquid = Boolean(g.liquid);
 		const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
 		if (c) {
 			const kind = (c.wall ? ", wall" : "") + (c.object ? `, ${c.object}` : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
-			setText(
-				probeEl,
-				`Cell ${c.x}, ${c.y}${kind}: ${fmt(c.P)} kPa = ${c.n.toFixed(4)} mol × 8.314 × ${fmt(c.T)} K / 1 L, ` +
-				`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, ground ${fmt(c.ground)} K${c.held ? " held" : ""}`,
-			);
+			if (liquid) {
+				setText(
+					probeEl,
+					`Cell ${c.x}, ${c.y}${kind}: pressure ${fmt(c.P)} arb., density 1, ${fmt(c.T)} K, ` +
+					`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, ground ${fmt(c.ground)} K${c.held ? " held" : ""}`,
+				);
+			} else {
+				setText(
+					probeEl,
+					`Cell ${c.x}, ${c.y}${kind}: ${fmt(c.P)} kPa = ${c.n.toFixed(4)} mol × 8.314 × ${fmt(c.T)} K / 1 L, ` +
+					`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, ground ${fmt(c.ground)} K${c.held ? " held" : ""}`,
+				);
+			}
 		} else {
 			setText(probeEl, "Point at a view to read a cell.");
 		}
-		setText(
-			massEl,
-			`${g.time.toFixed(1)} s simulated, ${g.mass.toFixed(1)} mol in the box ` +
-			`(${g.massIn.toFixed(1)} added, ${g.massOut.toFixed(1)} removed, balance error ${error.toExponential(0)})`,
-		);
+		if (liquid) {
+			setText(
+				massEl,
+				`${g.time.toFixed(1)} s simulated, ${g.volume.toFixed(1)} cell volumes in the box ` +
+				`(source ${g.sourceCurrent.toFixed(2)}/s, ${g.volumeOut.toFixed(1)} depleted, balance error ${error.toExponential(0)}, max divergence ${fmt(g.divMax)})`,
+			);
+		} else {
+			setText(
+				massEl,
+				`${g.time.toFixed(1)} s simulated, ${g.mass.toFixed(1)} mol in the box ` +
+				`(${g.massIn.toFixed(1)} added, ${g.massOut.toFixed(1)} removed, balance error ${error.toExponential(0)})`,
+			);
+		}
 	};
 
 	update();

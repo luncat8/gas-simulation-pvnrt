@@ -1,0 +1,155 @@
+// owns: automated checks of the incompressible water prototype on node:test
+// edit for: water invariants, editing and grid smoke coverage
+
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const { load } = require("../experiments/load.js");
+
+const {
+	Water, TICK, T_MIN, SOURCE, SINK, SOLID, DEFAULTS, SCENES, loadScene,
+	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT,
+} = load("water");
+
+const index = (g, x, y) => (y + 1) * g.W + x + 1;
+const cells = (g) => {
+	const out = [];
+	for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) out.push(index(g, x, y));
+	return out;
+};
+const total = (g, a, where = cells(g)) => where.reduce((sum, i) => sum + a[i], 0);
+const finite = (g) => [g.T, g.p, g.u, g.v].every((a) => a.every(Number.isFinite));
+const run = (g, ticks) => { for (let k = 0; k < ticks; k++) g.step(); };
+
+function world(N = 16, par = {}) {
+	return new Water(N, { ...DEFAULTS, soak: 0, ...par });
+}
+
+describe("balanced depletion", () => {
+	it("pairs every capped cell depletion with the source current", () => {
+		const g = world(16, { depletion: 0.01 });
+		g.type[index(g, 3, 3)] = SOURCE;
+		g.type[index(g, 12, 12)] = SINK;
+		g.markSolid();
+		g.prepareDepletion();
+		assert.ok(g.sourceCurrent > 0);
+		assert.ok(Math.abs(g.sourceCurrent - total(g, g.deplete)) < 1e-5);
+		assert.ok(Math.abs(total(g, g.q)) < 1e-5);
+		assert.ok(Math.max(...g.deplete) <= MAX_DEPLETION_RATE + 1e-6);
+		assert.ok(g.sourceCurrent <= MAX_SOURCE_CURRENT + 1e-6);
+		run(g, 30);
+		assert.ok(Math.abs(g.volume - (g.volume0 + g.volumeIn - g.volumeOut)) < 1e-5);
+		assert.ok(total(g, g.drained) > 0);
+		assert.ok(finite(g));
+	});
+
+	it("does nothing without a source", () => {
+		const g = world(16, { depletion: 1 });
+		g.type[index(g, 12, 12)] = SINK;
+		g.markSolid();
+		g.prepareDepletion();
+		assert.equal(g.sourceCurrent, 0);
+		assert.equal(total(g, g.deplete), 0);
+		assert.equal(total(g, g.q), 0);
+	});
+
+	it("caps one source serving many sinks", () => {
+		const g = world(16, { depletion: 1 });
+		g.type[index(g, 7, 7)] = SOURCE;
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) if ((x + y) % 3 === 0) g.type[index(g, x, y)] = SINK;
+		g.markSolid();
+		g.prepareDepletion();
+		assert.ok(g.sourceCurrent <= MAX_SOURCE_CURRENT + 1e-6);
+		assert.ok(Math.max(...g.deplete) <= MAX_DEPLETION_RATE + 1e-6);
+		assert.ok(Math.abs(g.q[index(g, 7, 7)] - g.sourceCurrent) < 1e-5);
+	});
+});
+
+describe("water invariants", () => {
+	for (const momentum of [true, false]) {
+		it(`conserves passive temperature in a closed box, momentum=${momentum}`, () => {
+			const g = world(16, { momentum, depletion: 0, conduct: 0.1, viscosity: 0.05 });
+			const where = cells(g);
+			for (const i of where) g.T[i] = 300 + (i % 17) * 10;
+			const before = total(g, g.T, where);
+			run(g, 60);
+			const after = total(g, g.T, where);
+			assert.ok(Math.abs(after / before - 1) < 1e-6, `${before} -> ${after}`);
+			assert.ok(finite(g));
+			assert.equal(g.divMax, 0);
+		});
+	}
+
+	it("keeps every face next to a solid wall closed", () => {
+		const g = world(16);
+		for (let y = 0; y < g.N; y++) g.type[index(g, 7, y)] = SOLID;
+		g.u.fill(3);
+		g.v.fill(-2);
+		g.markSolid();
+		g.step();
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) {
+			if (g.solid[index(g, x, y)] || (x + 1 < g.N && g.solid[index(g, x + 1, y)])) assert.equal(g.u[index(g, x, y)], 0);
+			if (g.solid[index(g, x, y)] || (y + 1 < g.N && g.solid[index(g, x, y + 1)])) assert.equal(g.v[index(g, x, y)], 0);
+		}
+	});
+
+	it("lets negative friction pump instead of only reducing drag", () => {
+		const g = world(8, { viscosity: 0, fricOn: true, fricRate: 1 });
+		g.fric.fill(-10);
+		g.u1.fill(1);
+		g.v1.fill(0);
+		g.dt = TICK;
+		g.forces();
+		assert.ok(g.u[index(g, 3, 3)] > 1);
+	});
+
+	it("keeps a centred source symmetric", () => {
+		const N = 15, g = world(N, { depletion: 0.001, conduct: 0, viscosity: 0 });
+		g.type[index(g, 7, 7)] = SOURCE;
+		g.markSolid();
+		run(g, 10);
+		let worst = 0;
+		for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+			const p = g.p[index(g, x, y)];
+			worst = Math.max(worst, Math.abs(p - g.p[index(g, N - 1 - x, y)]), Math.abs(p - g.p[index(g, x, N - 1 - y)]));
+		}
+		assert.ok(worst < 1e-3, `symmetry error ${worst}`);
+		assert.ok(finite(g));
+	});
+
+	it("stays finite with momentum off and extreme settings", () => {
+		const g = world(32, { momentum: false, depletion: 1, srcT: 1000, fricRate: 100, soak: 3, conduct: 1000, viscosity: 1000 });
+		loadScene(g, "noise");
+		Object.assign(g.par, { depletion: 1, srcT: 1000, fricRate: 100, soak: 3, conduct: 1000, viscosity: 1000 });
+		run(g, 5);
+		assert.ok(finite(g));
+		assert.ok(g.tMin >= T_MIN);
+	});
+
+	for (const N of [64, 128, 256]) {
+		it(`loads and steps the noise scene at ${N}x${N}`, () => {
+			const g = world(N);
+			loadScene(g, "noise");
+			run(g, 2);
+			assert.ok(finite(g));
+			assert.ok(g.time > 0);
+			assert.ok(g.divMax < 0.5, `divergence ${g.divMax}`);
+		});
+	}
+});
+
+describe("water editing", () => {
+	it("heats, holds ground and clears source and sink cells", () => {
+		const g = world(16);
+		const i = index(g, 4, 4), source = index(g, 2, 2), sink = index(g, 12, 12);
+		g.type[source] = SOURCE;
+		g.type[sink] = SINK;
+		g.heatBrush(4.5, 4.5, 100);
+		assert.ok(g.T[i] > T_MIN);
+		g.holdBrush(4.5, 4.5, 400, true);
+		assert.equal(g.held[i], 1);
+		assert.equal(g.ground[i], 400);
+		g.clearCells();
+		assert.equal(g.type[source], 0);
+		assert.equal(g.type[sink], 0);
+	});
+});

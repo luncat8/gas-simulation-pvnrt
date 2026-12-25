@@ -60,8 +60,8 @@ class Particles {
 	}
 
 	outFlux(g, i) {
-		const { n, u, v, W } = g;
-		return n[i] * (Math.max(0, u[i]) + Math.max(0, -u[i - 1]) + Math.max(0, v[i]) + Math.max(0, -v[i - W]));
+		const { u, v, W } = g, density = g.liquid ? 1 : g.n[i];
+		return density * (Math.max(0, u[i]) + Math.max(0, -u[i - 1]) + Math.max(0, v[i]) + Math.max(0, -v[i - W]));
 	}
 
 	/** A source cell, picked in proportion to the gas leaving it, so tracer density follows the flow. */

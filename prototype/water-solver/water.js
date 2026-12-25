@@ -1,0 +1,494 @@
+// owns: incompressible water solver on a staggered grid, brushes and ground exchange
+// edit for: solver passes, numerical constants and water boundary behavior
+
+// Full-domain 2D liquid. Density is one; p is a signed projection potential, not PV = nRT.
+// Cell i has T and p; u[i] is the right face and v[i] the bottom face, in cells/s.
+// Every pass reads a snapshot and writes reusable typed arrays, so cell order cannot bias a pass.
+
+const TICK = 1 / 60;
+const T0 = 300;
+const T_MIN = 50;
+const SOURCE = 1;
+const SINK = 2;
+const SOLID = 3;
+const AIR = 4;
+const BRUSH = 5;
+const WALL = 2000;
+const MIN_FRICTION = -30;
+const OCCUPIED = 0;
+
+const CFL = 0.45;
+const MAX_SUB = 16;
+const MAX_SPEED = 30;
+const DRAG = 0.5;
+const BOOST = 60;
+const PRESSURE_ITERS = 32;
+const PRESSURE_REG = 1e-4;
+const MAX_DEPLETION_RATE = 0.05;
+const MAX_SOURCE_CURRENT = 8;
+const SINK_BOOST = 4;
+
+class Water {
+	liquid = true;
+	pMin = 0;
+	pMax = 0;
+	pMean = 0;
+	pDev = 0;
+	tMin = T0;
+	tMax = T0;
+	tMean = T0;
+	gMin = T0;
+	gMax = T0;
+	sMax = 0;
+	divMax = 0;
+	sourceCurrent = 0;
+	volume = 0;
+	volume0 = 0;
+	volumeIn = 0;
+	volumeOut = 0;
+	// Aliases keep the shared run/status code from needing a second state model.
+	mass = 0;
+	mass0 = 0;
+	massIn = 0;
+	massOut = 0;
+	time = 0;
+	sub = 0;
+	dt = 0;
+
+	constructor(N, par) {
+		this.N = N;
+		this.W = N + 2;
+		this.par = par;
+		const f = () => new Float32Array(this.W * this.W);
+		this.T = f();
+		this.T1 = f();
+		this.p = f();
+		this.p1 = f();
+		this.u = f();
+		this.v = f();
+		this.u1 = f();
+		this.v1 = f();
+		this.fx = f();
+		this.fy = f();
+		this.rhs = f();
+		this.deplete = f();
+		this.q = f();
+		this.fric = f();
+		this.ground = f();
+		this.held = new Uint8Array(this.W * this.W);
+		this.roof = new Uint8Array(this.W * this.W);
+		this.type = new Uint8Array(this.W * this.W);
+		this.solid = new Uint8Array(this.W * this.W);
+		this.drained = f();
+		this.drainedT = f();
+		this.reset();
+	}
+
+	/** Empty full box at uniform temperature and rest. */
+	reset() {
+		for (const a of [this.fric, this.type, this.roof, this.held]) a.fill(0);
+		this.settle(T0);
+	}
+
+	/** Restart the fluid while retaining painted maps and held ground. */
+	settle(P = T0, T) {
+		if (T === undefined) T = P;
+		this.T.fill(T);
+		this.T1.fill(T);
+		for (const a of [this.p, this.p1, this.u, this.v, this.u1, this.v1, this.fx, this.fy, this.rhs, this.deplete, this.q, this.drained, this.drainedT]) a.fill(0);
+		for (let i = 0; i < this.ground.length; i++) if (!this.held[i]) this.ground[i] = T;
+		this.markSolid();
+		this.measureGround();
+		this.pMin = this.pMax = this.pMean = this.pDev = 0;
+		this.tMin = this.tMax = this.tMean = T;
+		this.sMax = this.divMax = this.sourceCurrent = this.time = 0;
+		this.sub = 0;
+		this.dt = 0;
+		let volume = 0;
+		for (let y = 1; y <= this.N; y++)
+			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!this.solid[i]) volume++;
+		this.volume = this.volume0 = volume;
+		this.volumeIn = this.volumeOut = 0;
+		this.mass = this.mass0 = volume;
+		this.massIn = this.massOut = 0;
+	}
+
+	get wall() {
+		const { fricOn, fricRate } = this.par;
+		return fricOn && fricRate > 0 ? WALL / fricRate : Infinity;
+	}
+
+	markSolid() {
+		const { solid, type, fric, wall } = this;
+		for (let i = 0; i < solid.length; i++) solid[i] = type[i] === SOLID || fric[i] >= wall ? 1 : 0;
+	}
+
+	/** Advance one fixed tick without allocating. */
+	step() {
+		this.markSolid();
+		this.closeFaces(this.u, 1);
+		this.closeFaces(this.v, this.W);
+		this.prepareDepletion();
+		this.warmGround();
+		const diffusion = Math.max(this.par.viscosity || 0, this.par.conduct || 0);
+		let longest = CFL / Math.max(this.sMax, 0.001);
+		if (diffusion > 0) longest = Math.min(longest, 0.2 / diffusion);
+		const sub = (this.sub = Math.max(1, Math.min(MAX_SUB, Math.ceil(TICK / longest))));
+		this.dt = TICK / sub;
+		for (let k = 0; k < sub; k++) {
+			this.advectVelocity();
+			this.forces();
+			let a = this.u;
+			this.project();
+			this.u = this.u1;
+			this.u1 = a;
+			a = this.v;
+			this.v = this.v1;
+			this.v1 = a;
+			this.transportTemperature();
+			a = this.T;
+			this.T = this.T1;
+			this.T1 = a;
+			this.volumeIn += this.sourceCurrent * this.dt;
+			this.volumeOut += this.sourceCurrent * this.dt;
+		}
+		this.time += sub * this.dt;
+		this.mass = this.volume;
+		this.mass0 = this.volume0;
+		this.massIn = this.volumeIn;
+		this.massOut = this.volumeOut;
+		this.statistics();
+	}
+
+	/** Pair every depletion with an equal source injection; no source means no depletion. */
+	prepareDepletion() {
+		const { N, W, type, solid, par } = this;
+		this.deplete.fill(0);
+		this.q.fill(0);
+		let sources = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (type[i] === SOURCE && !solid[i]) sources++;
+		const rate = Math.max(0, par.depletion || 0);
+		if (!sources || rate === 0) {
+			this.sourceCurrent = 0;
+			return;
+		}
+		let total = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (solid[i] || type[i] === SOURCE) continue;
+				const d = Math.min(rate * (type[i] === SINK ? SINK_BOOST : 1), MAX_DEPLETION_RATE);
+				this.deplete[i] = d;
+				total += d;
+			}
+		const cap = MAX_SOURCE_CURRENT * sources;
+		const scale = total > cap ? cap / total : 1;
+		if (scale < 1)
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) this.deplete[i] *= scale;
+		total *= scale;
+		const add = total / sources;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (solid[i]) continue;
+				this.q[i] = type[i] === SOURCE ? add : -this.deplete[i];
+			}
+		this.sourceCurrent = total;
+	}
+
+	/** Upwind face advection; momentum off deliberately skips this pass. */
+	advectVelocity() {
+		const { N, W, u, v, u1, v1, solid, par, dt } = this;
+		this.closeFaces(u1, 1);
+		this.closeFaces(v1, W);
+		if (par.momentum === false) {
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					u1[i] = u[i];
+					v1[i] = v[i];
+				}
+			return;
+		}
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const a = u[i], c = 0.25 * (v[i] + v[i - 1] + v[i - W] + v[i - 1 - W]);
+				const left = x === 1 || solid[i - 1] ? a : u[i - 1];
+				const right = x === N || solid[i + 1] ? a : u[i + 1];
+				const up = y === 1 || solid[i - W] ? a : u[i - W];
+				const down = y === N || solid[i + W] ? a : u[i + W];
+				const dx = a >= 0 ? a - left : right - a;
+				const dy = c >= 0 ? a - up : down - a;
+				u1[i] = a - dt * (a * dx + c * dy);
+				const b = v[i], d = 0.25 * (u[i] + u[i - 1] + u[i - W] + u[i - 1 - W]);
+				const vl = x === 1 || solid[i - 1] ? b : v[i - 1];
+				const vr = x === N || solid[i + 1] ? b : v[i + 1];
+				const vu = y === 1 || solid[i - W] ? b : v[i - W];
+				const vd = y === N || solid[i + W] ? b : v[i + W];
+				const ddx = d >= 0 ? b - vl : vr - b;
+				const ddy = b >= 0 ? b - vu : vd - b;
+				v1[i] = b - dt * (d * ddx + b * ddy);
+			}
+		this.closeFaces(u1, 1);
+		this.closeFaces(v1, W);
+	}
+
+	/** Implicit drag/pump and explicit viscosity on the predicted snapshot. */
+	forces() {
+		const { N, W, u, v, u1, v1, fric, solid, par, dt } = this;
+		const nu = Math.min(Math.max(0, par.viscosity || 0), 0.2 / dt);
+		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const j = i + 1, a = u1[i];
+				if (x === N || solid[i] || solid[j]) u[i] = 0;
+				else {
+					const left = x === 1 || solid[i - 1] ? a : u1[i - 1];
+					const right = x === N - 1 || solid[j + 1] ? a : u1[j + 1];
+					const up = y === 1 || solid[i - W] ? a : u1[i - W];
+					const down = y === N || solid[i + W] ? a : u1[i + W];
+					const k = kf * (fric[i] + fric[j]), drag = DRAG + k;
+					let next = (a + dt * nu * (left + right + up + down - 4 * a)) / (1 + dt * Math.max(0, drag));
+					if (k < 0) next += dt * -k * a * Math.max(0, 1 - (a * a) / (BOOST * BOOST));
+					u[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
+				}
+				const b = i + W, c = v1[i];
+				if (y === N || solid[i] || solid[b]) v[i] = 0;
+				else {
+					const left = x === 1 || solid[i - 1] ? c : v1[i - 1];
+					const right = x === N || solid[i + 1] ? c : v1[i + 1];
+					const up = y === 1 || solid[i - W] ? c : v1[i - W];
+					const down = y === N - 1 || solid[b + W] ? c : v1[b + W];
+					const k = kf * (fric[i] + fric[b]), drag = DRAG + k;
+					let next = (c + dt * nu * (left + right + up + down - 4 * c)) / (1 + dt * Math.max(0, drag));
+					if (k < 0) next += dt * -k * c * Math.max(0, 1 - (c * c) / (BOOST * BOOST));
+					v[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
+				}
+			}
+		this.closeFaces(u, 1);
+		this.closeFaces(v, W);
+	}
+
+	/** Solve the symmetric pressure projection with a closed, no-through boundary. */
+	project() {
+		const { N, W, u, v, u1, v1, rhs, q, solid } = this;
+		let p = this.p, p1 = this.p1;
+		let sum = 0, count = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (solid[i]) {
+					rhs[i] = 0;
+					continue;
+				}
+				const r = u[i] - u[i - 1] + v[i] - v[i - W] - q[i];
+				rhs[i] = r;
+				sum += r;
+				count++;
+			}
+		const correction = count ? sum / count : 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) rhs[i] -= correction;
+		for (let k = 0; k < PRESSURE_ITERS; k++) {
+			for (let y = 1; y <= N; y++)
+				for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+					if (solid[i]) {
+						p1[i] = 0;
+						continue;
+					}
+					let neighbours = 0, total = 0, active = 0;
+					if (x > 1 && !solid[i - 1]) { total += p[i - 1]; active++; }
+					if (x < N && !solid[i + 1]) { total += p[i + 1]; active++; }
+					if (y > 1 && !solid[i - W]) { total += p[i - W]; active++; }
+					if (y < N && !solid[i + W]) { total += p[i + W]; active++; }
+					neighbours = active;
+					p1[i] = neighbours ? (total - rhs[i]) / (neighbours + PRESSURE_REG) : 0;
+				}
+			const swap = p;
+			p = p1;
+			p1 = swap;
+		}
+		this.p = p;
+		this.p1 = p1;
+		const pressure = p;
+		let mean = 0, fluid = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) { mean += pressure[i]; fluid++; }
+		mean = fluid ? mean / fluid : 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) pressure[i] -= mean;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const right = i + 1, down = i + W;
+				u1[i] = x === N || solid[i] || solid[right] ? 0 : u[i] - (pressure[right] - pressure[i]);
+				v1[i] = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);
+			}
+		this.closeFaces(u1, 1);
+		this.closeFaces(v1, W);
+	}
+
+	/** Conservative upwind temperature flux and external source/depletion mixing. */
+	transportTemperature() {
+		const { N, W, T, T1, u, v, fx, fy, q, type, solid, par, dt } = this;
+		const conduct = Math.min(Math.max(0, par.conduct || 0), 0.2 / dt), srcT = par.srcT || T0;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const right = i + 1;
+				if (x === N || solid[i] || solid[right]) fx[i] = 0;
+				else {
+					const a = u[i], donor = a >= 0 ? i : right;
+					fx[i] = dt * (a * T[donor] + conduct * (T[i] - T[right]));
+				}
+				const down = i + W;
+				if (y === N || solid[i] || solid[down]) fy[i] = 0;
+				else {
+					const a = v[i], donor = a >= 0 ? i : down;
+					fy[i] = dt * (a * T[donor] + conduct * (T[i] - T[down]));
+				}
+			}
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				if (solid[i]) {
+					T1[i] = T[i];
+					continue;
+				}
+				const left = x === 1 ? 0 : fx[i - 1], top = y === 1 ? 0 : fy[i - W];
+				const external = dt * q[i] * (q[i] > 0 ? srcT : T[i]);
+				T1[i] = Math.max(T_MIN, T[i] - (fx[i] - left) - (fy[i] - top) + external);
+				if (q[i] < 0 && type[i] === SINK) {
+					const amount = -q[i] * dt;
+					this.drained[i] += amount;
+					this.drainedT[i] += amount * T[i];
+				}
+			}
+		this.rim(T1);
+	}
+
+	/** Zero ghost faces and every face touching a wall or the closed outer edge. */
+	closeFaces(a, s) {
+		const { N, W, solid } = this;
+		for (let k = 0; k < W; k++) {
+			a[k] = 0;
+			a[(N + 1) * W + k] = 0;
+		}
+		for (let y = 0; y <= N + 1; y++) {
+			a[y * W] = 0;
+			a[y * W + N + 1] = 0;
+		}
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const edge = s === 1 ? x === N : y === N;
+				if (edge || solid[i] || solid[i + s]) a[i] = 0;
+			}
+	}
+
+	rim(a) {
+		const { N, W } = this;
+		for (let k = 1; k <= N; k++) {
+			a[k] = a[W + k];
+			a[(N + 1) * W + k] = a[N * W + k];
+			a[k * W] = a[k * W + 1];
+			a[k * W + N + 1] = a[k * W + N];
+		}
+	}
+
+	/** Exchange heat once per tick; held ground is an infinite reservoir. */
+	warmGround() {
+		const { N, W, T, ground, held, solid, par } = this, rate = Math.max(0, par.soak || 0) * TICK;
+		if (rate > 0)
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					if (solid[i]) continue;
+					const exchange = rate * (ground[i] - T[i]) / (1 + rate);
+					T[i] += exchange;
+					if (!held[i]) ground[i] -= exchange;
+				}
+		this.rim(T);
+		this.measureGround();
+	}
+
+	/** Statistics used by colour ranges, the probe and the divergence readout. */
+	statistics() {
+		const { N, W, T, p, u, v, q, solid } = this;
+		let pLo = Infinity, pHi = -Infinity, tLo = Infinity, tHi = -Infinity;
+		let sumP = 0, sumP2 = 0, sumT = 0, fluid = 0, divMax = 0, speed = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (solid[i]) continue;
+				const pv = p[i], tv = T[i];
+				pLo = Math.min(pLo, pv); pHi = Math.max(pHi, pv);
+				tLo = Math.min(tLo, tv); tHi = Math.max(tHi, tv);
+				sumP += pv; sumP2 += pv * pv; sumT += tv; fluid++;
+				const error = Math.abs(u[i] - u[i - 1] + v[i] - v[i - W] - q[i]);
+				if (error > divMax) divMax = error;
+				speed = Math.max(speed, Math.abs(u[i]), Math.abs(v[i]));
+			}
+		if (fluid) {
+			this.pMin = pLo; this.pMax = pHi; this.pMean = sumP / fluid;
+			this.pDev = Math.sqrt(Math.max(0, sumP2 / fluid - this.pMean * this.pMean));
+			this.tMin = tLo; this.tMax = tHi; this.tMean = sumT / fluid;
+		}
+		this.sMax = speed;
+		this.divMax = divMax;
+		this.volume = fluid;
+		this.mass = fluid;
+	}
+
+	clearCells() {
+		for (let i = 0; i < this.type.length; i++) if (this.type[i] === SOURCE || this.type[i] === SINK) this.type[i] = 0;
+		this.markSolid();
+	}
+
+	measureGround() {
+		const { N, W, ground, solid } = this;
+		let lo = Infinity, hi = -Infinity;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (solid[i]) continue;
+				lo = Math.min(lo, ground[i]);
+				hi = Math.max(hi, ground[i]);
+			}
+		if (hi === -Infinity) lo = hi = T0;
+		this.gMin = lo;
+		this.gMax = hi;
+	}
+
+	holdBrush(x, y, t, on) {
+		this.brush(x, y, (i) => {
+			if (this.type[i] === AIR) return;
+			this.held[i] = on ? 1 : 0;
+			if (on) this.ground[i] = Math.max(T_MIN, t);
+		});
+	}
+
+	cover(x0, y0, x1, y1, on) {
+		const { N, W, roof, type } = this, clamp = (v) => Math.max(0, Math.min(N - 1, Math.floor(v)));
+		const left = clamp(Math.min(x0, x1)), right = clamp(Math.max(x0, x1)), bottom = clamp(Math.max(y0, y1));
+		for (let y = clamp(Math.min(y0, y1)); y <= bottom; y++)
+			for (let i = (y + 1) * W + left + 1, e = i + right - left; i <= e; i++) roof[i] = on && type[i] !== AIR ? 1 : 0;
+	}
+
+	heatBrush(x, y, dT) {
+		this.markSolid();
+		const { T, solid } = this;
+		this.brush(x, y, (i, w) => {
+			if (solid[i]) return;
+			const t = Math.max(T_MIN, T[i] + dT * w);
+			T[i] = t;
+			this.tMin = Math.min(this.tMin, t);
+			this.tMax = Math.max(this.tMax, t);
+		});
+	}
+
+	mapBrush(map, x, y, amount, floor = -Infinity) {
+		this.brush(x, y, (i, w) => { map[i] = Math.max(floor, map[i] + amount * w); });
+	}
+
+	brush(x, y, apply) {
+		const { N, W } = this, r = BRUSH;
+		for (let cy = Math.max(0, Math.floor(y - r)); cy < Math.min(N, y + r); cy++)
+			for (let cx = Math.max(0, Math.floor(x - r)); cx < Math.min(N, x + r); cx++) {
+				const dx = cx + 0.5 - x, dy = cy + 0.5 - y;
+				const w = 1 - (dx * dx + dy * dy) / (r * r);
+				if (w > 0) apply((cy + 1) * W + cx + 1, w);
+			}
+	}
+}

@@ -22,9 +22,10 @@ class Run {
 	marks = null;
 	listeners = { load: new Set(), change: new Set(), hud: new Set() };
 
-	constructor(scenes, first) {
+	constructor(scenes, first, Solver = Gas, defaults = DEFAULTS) {
 		this.scenes = scenes;
-		this.gas = new Gas(64, { ...DEFAULTS });
+		this.Solver = Solver;
+		this.gas = new Solver(64, { ...defaults });
 		this.history = new RunHistory(2 * HISTORY.per);
 		this.particles = new Particles();
 		this.clock = new Clock();
@@ -51,7 +52,7 @@ class Run {
 
 	/** (Re)build a scene. The pinned cell stays unless the scene changes. */
 	load(scene, N) {
-		if (this.gas.N !== N) this.gas = new Gas(N, this.gas.par);
+		if (this.gas.N !== N) this.gas = new this.Solver(N, this.gas.par);
 		this.pinning = false;
 		const setup = (this.setup = loadScene(this.gas, scene, this.scenes));
 		if (this.actors) this.actors.load(setup);
@@ -92,7 +93,9 @@ class Run {
 
 	set(patch) {
 		Object.assign(this.gas.par, patch);
-		if ("fricOn" in patch || "fricRate" in patch) this.gas.markSolid();
+		const solidChanged = "fricOn" in patch || "fricRate" in patch;
+		if (solidChanged) this.gas.markSolid();
+		if (this.gas.liquid && ("depletion" in patch || solidChanged)) this.gas.prepareDepletion();
 		this.emit("change");
 	}
 
@@ -206,8 +209,8 @@ class Run {
 		s[T + HISTORY.min] = g.tMin;
 		s[T + HISTORY.max] = g.tMax;
 		if (pin !== null) {
-			s[HISTORY.pin] = R * g.U[pin];
-			if (g.n[pin] > 0) s[T + HISTORY.pin] = g.T[pin];
+			s[HISTORY.pin] = g.liquid ? g.p[pin] : R * g.U[pin];
+			if (g.liquid || g.n[pin] > 0) s[T + HISTORY.pin] = g.T[pin];
 		}
 		for (let k = 0; k < this.routes.length; k++) {
 			s[HISTORY.route + k] = this.routes[k].p;
@@ -217,13 +220,14 @@ class Run {
 	}
 
 	remark() {
+		if (this.gas.liquid) this.gas.prepareDepletion();
 		this.marks = markers(this.gas);
 	}
 
 	updateRanges(dt) {
 		const g = this.gas, r = this.ranges, { par } = g;
 		const spread = 3 * g.pDev;
-		r.pressure.follow(Math.max(g.pMin, g.pMean - spread), Math.min(g.pMax, g.pMean + spread), 0.04 * g.pMean + 0.01, dt);
+		r.pressure.follow(Math.max(g.pMin, g.pMean - spread), Math.min(g.pMax, g.pMean + spread), 0.04 * Math.abs(g.pMean) + 0.01, dt);
 		r.speed.follow(0, g.sMax, 0.5, dt);
 		r.direction.follow(0, g.sMax, 0.5, dt);
 		const f = Math.max(0.1, this.fricPeak * par.fricRate);

@@ -43,6 +43,7 @@ const around = (power) => (t) => 0.5 + 0.5 * Math.sign(2 * t - 1) * Math.pow(Mat
 
 const TABLES = {
 	pressure: table("440154 472d7b 3b528b 2c728e 21918c 28ae80 5ec962 addc30 fde725"),
+	waterPressure: table("3b528b 2c728e 21918c e6e7ea f6a45a d95f02"),
 	temperature: table("000004 1b0c41 4a0c6b 781c6d a52c60 cf4446 ed6925 fb9b06 f7d13d fcffa4"),
 	// More of the palette for low speeds.
 	speed: table("30123b 4145ab 4675ed 39a2fc 1bcfd4 24eca6 61fc6c a4fc3b d1e834 f3c63a fe9b2d f36315 d93806 b11901 7a0403",
@@ -55,12 +56,12 @@ const TABLES = {
 };
 
 /** CSS gradient that matches a table, for the legend. */
-function legend(mode) {
+function legend(mode, liquid = false) {
 	const steps = 32;
 	const stops = Array.from({ length: steps + 1 }, (_, i) => {
 		const t = i / steps;
 		const k = mode === "direction" ? HUES * (SHADES - 1) + (Math.round(t * HUES) % HUES) : Math.round(t * (LEVELS - 1));
-		const c = TABLES[mode][k];
+		const c = (mode === "pressure" && liquid ? TABLES.waterPressure : TABLES[mode])[k];
 		return `rgb(${c & 255} ${(c >> 8) & 255} ${(c >> 16) & 255})`;
 	});
 	return `linear-gradient(90deg, ${stops.join(", ")})`;
@@ -105,14 +106,14 @@ const FILLED = 2; // holds gas
 function paintField(mode, g, range, px, seen) {
 	if (mode === "speed") paintSpeed(g, range.hi, px, seen);
 	else if (mode === "direction") paintDirection(g, range.hi, px);
-	else if (mode === "pressure") paintLinear(g, g.U, R, range, TABLES.pressure, px, FREE, seen);
+	else if (mode === "pressure") paintLinear(g, g.liquid ? g.p : g.U, g.liquid ? 1 : R, range, g.liquid ? TABLES.waterPressure : TABLES.pressure, px, FREE, seen);
 	else if (mode === "temperature") paintLinear(g, g.T, 1, range, TABLES.temperature, px, FILLED, seen);
 	else if (mode === "friction") paintLinear(g, g.fric, g.par.fricRate, range, TABLES.friction, px, ALL, seen);
 	else paintLinear(g, g.ground, 1, range, TABLES.ground, px, ALL, seen);
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
-	const { N, W, n, type, solid } = g, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
+	const { N, W, type, solid } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -122,7 +123,7 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 			}
 			const v = a[i] * scale, t = (v - lo) * k;
 			px[o++] = lut[t > 0 ? (t < top ? t | 0 : top) : 0];
-			if (only === ALL || (only === FREE ? type[i] === 0 : n[i] > OCCUPIED)) {
+			if (only === ALL || (only === FREE ? type[i] === 0 : g.liquid || n[i] > OCCUPIED)) {
 				if (v < min) min = v;
 				if (v > max) max = v;
 			}
@@ -132,7 +133,7 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 }
 
 function paintSpeed(g, hi, px, seen) {
-	const { N, W, n, u, v, solid } = g, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
+	const { N, W, u, v, solid } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -142,7 +143,7 @@ function paintSpeed(g, hi, px, seen) {
 			}
 			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = Math.sqrt(a * a + b * b), t = k * s;
 			px[o++] = lut[t < top ? t | 0 : top];
-			if (n[i] > OCCUPIED) {
+			if (g.liquid || n[i] > OCCUPIED) {
 				if (s < min) min = s;
 				if (s > max) max = s;
 			}

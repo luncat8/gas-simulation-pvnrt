@@ -56,6 +56,9 @@ getObj().data().action()
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
 	gas.js — owns the solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and constants.
+	prototype/water-solver/water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and constants.
+	prototype/water-solver/scenes.js — owns water defaults and the noise/flat/maze scenes. edit for scene parameters and route fixtures.
+	prototype/water-solver/main.js — owns water prototype globals and boot wiring. edit for solver construction and page setup.
 	run.js — owns the running simulation of a page. edit for scenes, restart, tick order. `actors` are what the player built and what moves in it.
 	playback.js — owns scene buttons, pause, step, restart, speed, tracers of both pages. header.js: grid and momentum of index.html.
 	panels.js — owns the views: markup, picker, legend, tools per field. pointer.js: strokes; a `builder` takes them over on build.html.
@@ -144,9 +147,9 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-the root is the live implementation; `experiments/logs/root.log` is the solver baseline. Run `node experiments/bench.js root` to renew it when a plan calls for a change in existing scenes.
+the root is the live gas implementation; `experiments/logs/root.log` is the solver baseline. Run `node experiments/bench.js root` to renew it when a plan calls for a change in existing scenes.
 Compare hashes with it, times only on one machine.
-next plan: `0.4.0-plan.md` (`build.html`). It loads `outdoors.js` too, so it needs the ids `opt-sky`, `sky-time` and `outdoors`.
+`prototype/water-solver/` is the isolated 0.5.0 incompressible-water prototype; root `index.html` remains gas. The next decision is real-browser/manual validation, then a separate promote/keep/discard gate.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.

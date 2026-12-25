@@ -41,12 +41,12 @@ const VIEW_MARKUP = `
 			</div>
 			<div class="tools-pressure" hidden>
 				<label class="slider">
-					<span>Depletion</span>
+					<span class="tool-depletion-label">Depletion</span>
 					<input type="range" class="tool-depletion" min="0" max="1" step="0.01" />
 					<span class="slider-text tool-depletion-text"></span>
 				</label>
 				<div class="tools-row" style="margin-top:0.625rem">
-					<label class="num-label">Source<input type="number" inputmode="decimal" min="0" step="any" class="num-input tool-srcp" /><span class="muted">kPa</span></label>
+					<label class="num-label"><span class="tool-srcp-label">Source</span><input type="number" inputmode="decimal" min="0" step="any" class="num-input tool-srcp" /><span class="muted tool-srcp-unit">kPa</span></label>
 					<label class="num-label">at<input type="number" inputmode="decimal" min="50" step="any" class="num-input tool-srct" /><span class="muted">K</span></label>
 					<button type="button" class="btn tool-clear">Remove all</button>
 				</div>
@@ -141,7 +141,10 @@ function setupPanels(container, views) {
 		const conductText = frag.querySelector(".tool-conduct-text");
 		const depSlider = frag.querySelector(".tool-depletion");
 		const depText = frag.querySelector(".tool-depletion-text");
+		const depLabel = frag.querySelector(".tool-depletion-label");
 		const srcPInput = frag.querySelector(".tool-srcp");
+		const srcPLabel = frag.querySelector(".tool-srcp-label");
+		const srcPUnit = frag.querySelector(".tool-srcp-unit");
 		const srcTInput = frag.querySelector(".tool-srct");
 		const clearBtn = frag.querySelector(".tool-clear");
 		const rateSlider = frag.querySelector(".tool-rate");
@@ -173,7 +176,7 @@ function setupPanels(container, views) {
 
 		const updateLegendBar = () => {
 			const mode = panel.mode;
-			legendBar.style.backgroundImage = legend(mode);
+			legendBar.style.backgroundImage = legend(mode, run.gas.liquid);
 			if (mode === "direction") {
 				legendBar.innerHTML = "<span>→</span><span>↑</span><span>←</span><span>↓</span><span>→</span>";
 			} else {
@@ -189,7 +192,8 @@ function setupPanels(container, views) {
 			const slack = (hi - lo) * 0.01;
 			const under = min < lo - slack, over = max > hi + slack;
 			setText(legendLo, turn ? "0°" : fmt(lo));
-			setText(legendHi, turn ? "360°" : `${fmt(hi)} ${MODES[mode].unit}`);
+			const unit = mode === "pressure" && run.gas.liquid ? "arb." : MODES[mode].unit;
+			setText(legendHi, turn ? "360°" : `${fmt(hi)} ${unit}`);
 			const showActual = !turn && min <= max;
 			legendActual.hidden = !showActual;
 			if (!showActual) return;
@@ -205,12 +209,16 @@ function setupPanels(container, views) {
 		};
 
 		const updateTools = () => {
-			const mode = panel.mode;
-			const par = run.gas.par;
+			const mode = panel.mode, g = run.gas, par = g.par, liquid = Boolean(g.liquid);
 			section.setAttribute("aria-label", MODES[mode].label);
 			const brush = pointer.brush(panel), { builder } = pointer, building = builder !== null && builder.active;
 			const tool = building ? builder.tool : TOOLS[brush];
-			setText(hint, tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.");
+			let hintText = tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.";
+			if (liquid && brush === "pressure") hintText = "Left: source. Right: stronger depletion sink. Press again to remove.";
+			else if (liquid && brush === "temperature") hintText = "Left: heat the water. Right: cool it.";
+			else if (liquid && mode === "speed") hintText = "How fast the water moves.";
+			else if (liquid && mode === "direction") hintText = "Hue shows where the water is heading.";
+			setText(hint, hintText);
 			touchSwap.hidden = !tool;
 			if (tool) {
 				setText(swap0, tool.actions[0]);
@@ -222,7 +230,8 @@ function setupPanels(container, views) {
 			toolsTemperature.hidden = building || mode !== "temperature";
 			toolsMap.hidden = building || mode !== "friction";
 			toolsGround.hidden = building || mode !== "ground";
-			roofsIdle.hidden = brush !== "roof" || par.sky;
+			roofBtn.hidden = liquid;
+			roofsIdle.hidden = liquid || brush !== "roof" || par.sky;
 			if (mode === "temperature") {
 				const pos = conductPosition(par.conduct), value = String(Number(par.conduct.toPrecision(2)));
 				if (Math.abs(conductSlider.valueAsNumber - pos) > 0.05) conductSlider.value = String(pos);
@@ -231,7 +240,13 @@ function setupPanels(container, views) {
 			} else if (mode === "pressure") {
 				depSlider.value = String(par.depletion);
 				setText(depText, `${+(par.depletion * 100).toFixed(2)}% / s`);
-				syncNum(srcPInput, par.srcP);
+				depSlider.title = liquid ? "Paired cell depletion; without a source it is zero" : "Global gas depletion";
+				setText(depLabel, "Depletion");
+				setText(srcPLabel, liquid ? "Source current" : "Source");
+				setText(srcPUnit, liquid ? "cell vol/s" : "kPa");
+				srcPInput.disabled = liquid;
+				srcPInput.title = liquid ? "Sum of all capped cell depletions" : "";
+				syncNum(srcPInput, liquid ? g.sourceCurrent : par.srcP);
 				syncNum(srcTInput, par.srcT);
 			} else if (mode === "friction") {
 				rateSlider.value = String(par.fricRate);
@@ -242,7 +257,7 @@ function setupPanels(container, views) {
 				holdBtn.setAttribute("aria-pressed", String(holding));
 				roofBtn.setAttribute("aria-pressed", String(!holding));
 				holdRow.hidden = patchesBtn.hidden = releaseBtn.hidden = !holding;
-				roofsBtn.hidden = holding;
+				roofsBtn.hidden = liquid || holding;
 				holdSlider.value = String(run.hold);
 				setText(holdText, `${run.hold} K`);
 				soakSlider.value = String(par.soak);
@@ -267,7 +282,9 @@ function setupPanels(container, views) {
 		});
 		depSlider.addEventListener("input", () => run.set({ depletion: depSlider.valueAsNumber }));
 		conductSlider.addEventListener("input", () => run.set({ conduct: conductValue(conductSlider.valueAsNumber) }));
-		bindNum(srcPInput, 0, () => run.gas.par.srcP, (srcP) => run.set({ srcP }));
+		bindNum(srcPInput, 0, () => run.gas.liquid ? run.gas.sourceCurrent : run.gas.par.srcP, (srcP) => {
+			if (!run.gas.liquid) run.set({ srcP });
+		});
 		bindNum(srcTInput, 50, () => run.gas.par.srcT, (srcT) => run.set({ srcT }));
 		clearBtn.addEventListener("click", () => run.clearCells());
 		rateSlider.addEventListener("input", () => run.set({ fricRate: rateSlider.valueAsNumber }));

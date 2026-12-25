@@ -5,6 +5,8 @@ const CHART_MEAN = "#e6e7ea";
 const CHART_PIN = "#8ab4ff";
 const CHART_ROUTES = ["#6ee7a0", "#f6a45a"];
 const QUANTITY = { p: { label: "Pressure", unit: "kPa" }, t: { label: "Temperature", unit: "K" } };
+const WATER_QUANTITY = { p: { label: "Pressure", unit: "arb." }, t: QUANTITY.t };
+const quantity = (metric, liquid) => liquid && metric === "p" ? WATER_QUANTITY.p : QUANTITY[metric];
 
 function bindChartCanvas(canvas, draw) {
 	const ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -100,7 +102,7 @@ function setupInsights() {
 	};
 
 	const updateChange = () => {
-		const q = QUANTITY[metric];
+		const q = quantity(metric, run.gas.liquid);
 		metricP.setAttribute("aria-pressed", String(metric === "p"));
 		metricT.setAttribute("aria-pressed", String(metric === "t"));
 		histCanvas.setAttribute("aria-label", `${q.label} since the start`);
@@ -120,16 +122,16 @@ function setupInsights() {
 	};
 
 	const updateHud = () => {
-		const g = run.gas, q = QUANTITY[metric];
+		const g = run.gas, q = quantity(metric, g.liquid);
 		const pin = run.pinCell();
 		const mean = metric === "p" ? g.pMean : g.tMean;
-		const pinned = pin === null ? NaN : metric === "p" ? R * g.U[pin] : g.n[pin] > 0 ? g.T[pin] : NaN;
+		const pinned = pin === null ? NaN : metric === "p" ? (g.liquid ? g.p[pin] : R * g.U[pin]) : g.liquid || g.n[pin] > 0 ? g.T[pin] : NaN;
 		setText(histMeanText, `mean ${fmt(mean)} ${q.unit}`);
 		setText(histPinText, `pinned cell ${fmt(pinned)} ${q.unit}`);
 
 		for (const { r, tdMean, tdSink } of routeRows) {
 			setText(tdMean, fmt(metric === "p" ? r.p : r.t));
-			setText(tdSink, r.rate > 0.005 ? `${fmt(r.rate)} mol/s at ${fmt(r.arrival)} K` : "nothing yet");
+			setText(tdSink, r.rate > 0.005 ? `${fmt(r.rate)} ${g.liquid ? "cell vol/s" : "mol/s"} at ${fmt(r.arrival)} K` : "nothing yet");
 		}
 
 		const s = perf.summary();

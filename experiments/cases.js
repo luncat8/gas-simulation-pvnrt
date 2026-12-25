@@ -9,7 +9,9 @@ const { house64 } = require("./house.js");
 
 v8.setFlagsFromString("--expose-gc");
 const gc = vm.runInNewContext("gc");
-const { Gas, SOURCE, SOLID, AIR, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter, MODES } = load(process.argv[2]);
+const loaded = load(process.argv[2]);
+const { SOURCE, SOLID, AIR, MIN_FRICTION, SCENES, DEFAULTS, loadScene, mulberry32, Particles, paintField, RunHistory, RouteMeter, MODES } = loaded;
+const Solver = loaded.Gas || loaded.Water;
 
 // Ticks are fixed, not timed, so that every target passes through the same states.
 const GRIDS = [
@@ -40,7 +42,7 @@ function fastest(run) {
 }
 
 function scene(id, N, momentum) {
-	const gas = new Gas(N, { ...DEFAULTS, momentum });
+	const gas = new Solver(N, { ...DEFAULTS, momentum });
 	loadScene(gas, id);
 	return gas;
 }
@@ -52,9 +54,9 @@ function ticks(gas, count) {
 function benchSolver(id, { N, settle, block }, momentum) {
 	const key = `${id}_${N}_${momentum ? "momentum" : "seep"}`, gas = scene(id, N, momentum);
 	ticks(gas, settle);
-	report(`${key}_state_hash`, hash(gas.n, gas.U, gas.u, gas.v));
-	report(`${key}_p_mean_kpa`, gas.pMean);
-	report(`${key}_p_dev_kpa`, gas.pDev);
+	report(`${key}_state_hash`, gas.liquid ? hash(gas.p, gas.T, gas.u, gas.v) : hash(gas.n, gas.U, gas.u, gas.v));
+	report(`${key}_${gas.liquid ? "p_mean_arb" : "p_mean_kpa"}`, gas.pMean);
+	report(`${key}_${gas.liquid ? "p_dev_arb" : "p_dev_kpa"}`, gas.pDev);
 	report(`${key}_t_mean_k`, gas.tMean);
 	report(`${key}_speed_max`, gas.sMax);
 	report(`${key}_substeps`, gas.sub);
@@ -79,7 +81,7 @@ function benchAllocation(momentum) {
 }
 
 function benchHouse() {
-	const gas = house64(new Gas(64, { ...DEFAULTS }), SOLID, AIR), count = 100;
+	const gas = house64(new Solver(64, { ...DEFAULTS }), SOLID, AIR), count = 100;
 	ticks(gas, 300);
 	report("devices_64_state_hash", hash(gas.n, gas.U, gas.u, gas.v));
 	report("devices_64_devices_hash", hash(gas.devices.used));
@@ -113,7 +115,7 @@ function benchBrush() {
 	gas.heatBrush(40, 40, -500);
 	gas.mapBrush(gas.fric, 30, 30, -100, MIN_FRICTION);
 	gas.mapBrush(gas.fric, 30, 30, 50, MIN_FRICTION);
-	report("brush_hash", hash(gas.n, gas.U, gas.T, gas.fric));
+	report("brush_hash", gas.liquid ? hash(gas.p, gas.T, gas.fric) : hash(gas.n, gas.U, gas.T, gas.fric));
 }
 
 function benchHistory() {
@@ -137,7 +139,7 @@ function benchHistory() {
 }
 
 function benchRoutes() {
-	const gas = new Gas(64, { ...DEFAULTS });
+	const gas = new Solver(64, { ...DEFAULTS });
 	const setup = loadScene(gas, "maze");
 	const meters = setup.routes.map((r) => new RouteMeter(r));
 	for (let k = 0; k < 300; k++) {
@@ -160,7 +162,7 @@ function benchRoutes() {
 
 function benchPaint() {
 	const gas = scene("maze", 256, true), pixels = new Uint32Array(256 * 256), extent = { min: 0, max: 0 };
-	const ranges = { pressure: [0, 1000], temperature: [250, 550], speed: [0, 80], direction: [0, 80], friction: [-50, 50], ground: [0, 600] };
+	const ranges = { pressure: gas.liquid ? [-10, 10] : [0, 1000], temperature: [250, 550], speed: [0, 80], direction: [0, 80], friction: [-50, 50], ground: [0, 600] };
 	ticks(gas, 60);
 	for (const view of VIEWS) {
 		if (!MODES[view]) continue; // the prototype has no ground
