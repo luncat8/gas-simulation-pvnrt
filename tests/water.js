@@ -3,6 +3,7 @@
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
 const { load } = require("../experiments/load.js");
 
 const {
@@ -19,6 +20,7 @@ const cells = (g) => {
 const total = (g, a, where = cells(g)) => where.reduce((sum, i) => sum + a[i], 0);
 const finite = (g) => [g.T, g.p, g.u, g.v].every((a) => a.every(Number.isFinite));
 const run = (g, ticks) => { for (let k = 0; k < ticks; k++) g.step(); };
+const hash = (a) => createHash("md5").update(Buffer.from(a.buffer)).digest("hex");
 
 function world(N = 16, par = {}) {
 	return new Water(N, { ...DEFAULTS, soak: 0, ...par });
@@ -135,6 +137,23 @@ describe("water invariants", () => {
 			assert.ok(g.divMax < 0.5, `divergence ${g.divMax}`);
 		});
 	}
+});
+
+describe("scene parity", () => {
+	it("uses the same friction and ground noise maps as the gas page", () => {
+		// Root-gas fingerprints, using the same hash convention as experiments/cases.js.
+		const expected = {
+			64: ["766b60d5cf800a35935f645795be36a4", "842cc6d2b6049cd27cac25f6c6008be7"],
+			128: ["cd798b16d056d824ca84097219cfa474", "b0e641569809101a9597f542bbbc0b5f"],
+			256: ["c0cf1b31627c0b2d9b0f12d4ae89a00a", "8115842d505a34e53b20199631bfeb0f"],
+		};
+		for (const [N, [fric, ground]] of Object.entries(expected)) {
+			const g = world(Number(N));
+			loadScene(g, "noise");
+			assert.equal(hash(g.fric), fric, `friction map at ${N}`);
+			assert.equal(hash(g.ground), ground, `ground map at ${N}`);
+		}
+	});
 });
 
 describe("water editing", () => {

@@ -40,11 +40,11 @@
 					<div class="card-head">
 						<h2>Over time</h2>
 						<div role="group" aria-label="Quantity" class="group">
-							<button type="button" class="btn" id="metric-p" aria-pressed="true">Pressure</button>
+							<button type="button" class="btn" id="metric-p" aria-pressed="true">Relative pressure</button>
 							<button type="button" class="btn" id="metric-t" aria-pressed="false">Temperature</button>
 						</div>
 					</div>
-					<canvas class="chart-canvas" id="history-canvas" role="img" aria-label="Pressure since the start"></canvas>
+					<canvas class="chart-canvas" id="history-canvas" role="img" aria-label="Relative pressure since the start"></canvas>
 					<div class="legend-row">
 						<span class="legend-item" id="hist-route-0" hidden><span class="swatch" style="border-color:#6ee7a0"></span><span class="legend-name"></span></span>
 						<span class="legend-item" id="hist-route-1" hidden><span class="swatch" style="border-color:#f6a45a"></span><span class="legend-name"></span></span>
@@ -59,7 +59,7 @@
 
 				<section class="card" id="card-routes" aria-label="Routes" hidden>
 					<div class="card-head">
-						<h2 id="routes-title">Along the routes: pressure</h2>
+						<h2 id="routes-title">Along the routes: relative pressure</h2>
 					</div>
 					<canvas class="chart-canvas" id="routes-canvas" role="img" aria-label="Values from source to sink"></canvas>
 					<table class="routes-table">
@@ -67,7 +67,7 @@
 							<tr>
 								<th>route</th>
 								<th>cells</th>
-								<th id="routes-col-mean">mean pressure</th>
+								<th id="routes-col-mean">mean arb.</th>
 								<th title="Water arriving at the sink, and its temperature">reaches the sink</th>
 							</tr>
 						</thead>

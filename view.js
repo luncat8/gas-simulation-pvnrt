@@ -2,13 +2,16 @@
 // edit for: view modes, palettes, auto-range easing
 
 const MODES = {
-	pressure: { label: "Pressure", unit: "kPa" },
+	pressure: { label: "Pressure", unit: "kPa", liquidLabel: "Relative pressure", liquidUnit: "arb." },
 	temperature: { label: "Temperature", unit: "K" },
 	speed: { label: "Speed", unit: "cells/s" },
 	direction: { label: "Direction", unit: "°" },
 	friction: { label: "Friction field", unit: "1/s" },
 	ground: { label: "Ground", unit: "K" },
 };
+
+const modeLabel = (mode, liquid = false) => liquid && MODES[mode].liquidLabel ? MODES[mode].liquidLabel : MODES[mode].label;
+const modeUnit = (mode, liquid = false) => liquid && MODES[mode].liquidUnit ? MODES[mode].liquidUnit : MODES[mode].unit;
 
 // ---- colour tables: value -> packed RGBA, built once ----
 

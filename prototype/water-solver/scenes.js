@@ -25,6 +25,7 @@ function mulberry32(seed) {
 	};
 }
 
+/** Keep this generator identical to scenes.js: friction and ground are shared GUI maps. */
 function noise(map, N, seed, amp, bias) {
 	const W = N + 2, rnd = mulberry32(seed);
 	const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
@@ -40,7 +41,7 @@ function noise(map, N, seed, amp, bias) {
 			for (let x = 1; x <= N; x++) {
 				const X = ((x - 0.5) / N) * freq, Y = ((y - 0.5) / N) * freq;
 				const k = (Y | 0) * G + (X | 0), p = X % 1, q = Y % 1, s = ease(p);
-				const top = (1 - s) * (gx[k] * p + gy[k] * q) + s * (gx[k + 1] * (p - 1) + gy[k + 1] * (q - 1));
+				const top = (1 - s) * (gx[k] * p + gy[k] * q) + s * (gx[k + 1] * (p - 1) + gy[k + 1] * q);
 				const b = k + G;
 				const bottom = (1 - s) * (gx[b] * p + gy[b] * (q - 1)) + s * (gx[b + 1] * (p - 1) + gy[b + 1] * (q - 1));
 				map[y * W + x] += a * (top + (bottom - top) * ease(q));

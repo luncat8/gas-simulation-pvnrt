@@ -5,7 +5,7 @@ const CHART_MEAN = "#e6e7ea";
 const CHART_PIN = "#8ab4ff";
 const CHART_ROUTES = ["#6ee7a0", "#f6a45a"];
 const QUANTITY = { p: { label: "Pressure", unit: "kPa" }, t: { label: "Temperature", unit: "K" } };
-const WATER_QUANTITY = { p: { label: "Pressure", unit: "arb." }, t: QUANTITY.t };
+const WATER_QUANTITY = { p: { label: modeLabel("pressure", true), unit: modeUnit("pressure", true) }, t: QUANTITY.t };
 const quantity = (metric, liquid) => liquid && metric === "p" ? WATER_QUANTITY.p : QUANTITY[metric];
 
 function bindChartCanvas(canvas, draw) {
@@ -103,6 +103,7 @@ function setupInsights() {
 
 	const updateChange = () => {
 		const q = quantity(metric, run.gas.liquid);
+		setText(metricP, modeLabel("pressure", run.gas.liquid));
 		metricP.setAttribute("aria-pressed", String(metric === "p"));
 		metricT.setAttribute("aria-pressed", String(metric === "t"));
 		histCanvas.setAttribute("aria-label", `${q.label} since the start`);

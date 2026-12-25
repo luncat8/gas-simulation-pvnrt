@@ -162,7 +162,7 @@ function setupPanels(container, views) {
 		for (const m of modeKeys) {
 			const opt = document.createElement("option");
 			opt.value = m;
-			opt.textContent = MODES[m].label;
+			opt.textContent = modeLabel(m, run.gas.liquid);
 			picker.appendChild(opt);
 		}
 		picker.value = initial;
@@ -192,7 +192,7 @@ function setupPanels(container, views) {
 			const slack = (hi - lo) * 0.01;
 			const under = min < lo - slack, over = max > hi + slack;
 			setText(legendLo, turn ? "0°" : fmt(lo));
-			const unit = mode === "pressure" && run.gas.liquid ? "arb." : MODES[mode].unit;
+			const unit = modeUnit(mode, run.gas.liquid);
 			setText(legendHi, turn ? "360°" : `${fmt(hi)} ${unit}`);
 			const showActual = !turn && min <= max;
 			legendActual.hidden = !showActual;
@@ -210,11 +210,11 @@ function setupPanels(container, views) {
 
 		const updateTools = () => {
 			const mode = panel.mode, g = run.gas, par = g.par, liquid = Boolean(g.liquid);
-			section.setAttribute("aria-label", MODES[mode].label);
+			section.setAttribute("aria-label", modeLabel(mode, run.gas.liquid));
 			const brush = pointer.brush(panel), { builder } = pointer, building = builder !== null && builder.active;
 			const tool = building ? builder.tool : TOOLS[brush];
 			let hintText = tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.";
-			if (liquid && brush === "pressure") hintText = "Left: source. Right: stronger depletion sink. Press again to remove.";
+			if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: stronger depletion sink.";
 			else if (liquid && brush === "temperature") hintText = "Left: heat the water. Right: cool it.";
 			else if (liquid && mode === "speed") hintText = "How fast the water moves.";
 			else if (liquid && mode === "direction") hintText = "Hue shows where the water is heading.";

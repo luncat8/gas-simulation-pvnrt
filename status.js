@@ -36,7 +36,7 @@ function setupStatus() {
 			if (liquid) {
 				setText(
 					probeEl,
-					`Cell ${c.x}, ${c.y}${kind}: pressure ${fmt(c.P)} arb., density 1, ${fmt(c.T)} K, ` +
+					`Cell ${c.x}, ${c.y}${kind}: relative pressure ${fmt(c.P)} arb. (projection potential), density 1, ${fmt(c.T)} K, ` +
 					`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, ground ${fmt(c.ground)} K${c.held ? " held" : ""}`,
 				);
 			} else {
