@@ -46,6 +46,11 @@ class Water {
 	sourceCurrent = 0;
 	sinkCurrent = 0;
 	correction = 0;
+	sourceCount = 0;
+	sinkCount = 0;
+	bodyDirty = true;
+	bodyObjects = 0;
+	bodyStamp = 0;
 	volume = 0;
 	volume0 = 0;
 	volumeIn = 0;
@@ -85,9 +90,14 @@ class Water {
 		this.solid = new Uint8Array(this.W * this.W);
 		this.drained = f();
 		this.drainedT = f();
-		// Object grouping scratch: one id map per kind, both sized once so a tick never allocates.
-		this.group = new Int32Array(this.W * this.W);
-		this.groupSize = new Int32Array(this.W * this.W);
+		// Object grouping scratch: sized once so a tick never allocates.
+		this.fluid = new Int32Array(this.W * this.W);
+		this.srcGroup = new Int32Array(this.W * this.W);
+		this.sinkGroup = new Int32Array(this.W * this.W);
+		this.srcSize = new Int32Array(this.W * this.W);
+		this.sinkSize = new Int32Array(this.W * this.W);
+		this.bodyIn = new Float32Array(this.W * this.W);
+		this.bodyOut = new Float32Array(this.W * this.W);
 		this.stack = new Int32Array(this.W * this.W);
 		this.reset();
 	}
@@ -128,7 +138,22 @@ class Water {
 
 	markSolid() {
 		const { solid, type, fric, wall } = this;
-		for (let i = 0; i < solid.length; i++) solid[i] = type[i] === SOLID || fric[i] >= wall ? 1 : 0;
+		let changed = 0, objects = 0, stamp = 0;
+		for (let i = 0; i < solid.length; i++) {
+			const walled = type[i] === SOLID || fric[i] >= wall ? 1 : 0;
+			if (solid[i] !== walled) {
+				solid[i] = walled;
+				changed++;
+			}
+			if (type[i] === SOURCE || type[i] === SINK) {
+				objects++;
+				stamp = (stamp * 31 + i) | 0;
+			}
+		}
+		// Objects do not move between ticks: only a new wall or a painted object needs a new label pass.
+		if (changed || objects !== this.bodyObjects || stamp !== this.bodyStamp) this.bodyDirty = true;
+		this.bodyObjects = objects;
+		this.bodyStamp = stamp;
 	}
 
 	/** Advance one fixed tick without allocating. */
@@ -168,26 +193,24 @@ class Water {
 		this.statistics();
 	}
 
-	/** Pair every ambient depletion with an equal injection at the sources. */
+	/** Objects and ambient depletion, each balanced inside the body of water it sits in. */
 	prepareDepletion() {
-		const { N, W, type, solid, par, q, deplete, group, groupSize } = this;
+		const { N, W, type, solid, par, q, deplete, fluid, srcGroup, sinkGroup, srcSize, sinkSize } = this;
 		q.fill(0);
 		deplete.fill(0);
+		if (this.bodyDirty) this.labelObjects();
 		const amount = Math.max(0, par.sinkSource ?? 0);
 		const rate = Math.max(0, par.depletion || 0);
-		// A click is one group, so a single clicked cell pulls as hard as a scene block.
-		const sinks = amount > 0 ? this.labelGroups(SINK) : 0;
-		if (sinks > 0) {
-			const each = amount * sinks > MAX_FLOW ? MAX_FLOW / sinks : amount;
+		const sinks = this.sinkCount, sources = this.sourceCount;
+		// Water cannot be compressed: a body only moves what both of its sides can take, so a lone
+		// source or sink stays still instead of pushing the whole box around.
+		if (sinks > 0 && sources > 0)
 			for (let y = 1; y <= N; y++)
-				for (let i = y * W + 1, e = i + N; i < e; i++) if (group[i]) q[i] -= each / groupSize[group[i]];
-		}
-		const sources = this.labelGroups(SOURCE);
-		if (sources > 0 && amount > 0) {
-			const each = amount * sources > MAX_FLOW ? MAX_FLOW / sources : amount;
-			for (let y = 1; y <= N; y++)
-				for (let i = y * W + 1, e = i + N; i < e; i++) if (group[i]) q[i] += each / groupSize[group[i]];
-		}
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					const out = sinkGroup[i], into = srcGroup[i];
+					if (out) q[i] -= this.objectFlow(fluid[i], false) / sinkSize[out];
+					else if (into) q[i] += this.objectFlow(fluid[i], true) / srcSize[into];
+				}
 		// Ambient drain needs a source to refill it; without one, nothing is lost.
 		if (!sources || rate === 0) {
 			this.measureCurrents();
@@ -210,15 +233,71 @@ class Water {
 		total *= shrink;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (group[i]) q[i] += total / sources / groupSize[group[i]];
+				const into = srcGroup[i];
+				if (into) q[i] += total / sources / srcSize[into];
 				else if (!solid[i]) q[i] -= deplete[i];
 			}
 		this.measureCurrents();
 	}
 
-	/** Flood fill one object kind into `group`, writing each group's cell count into `groupSize`. */
-	labelGroups(kind) {
-		const { N, W, type, solid, group, groupSize, stack } = this;
+	/** Label bodies and objects once per map change: a click or a wall, never a tick. */
+	labelObjects() {
+		this.bodyIn.fill(0);
+		this.bodyOut.fill(0);
+		this.labelFluid();
+		// A click is one group, so a single clicked cell pulls as hard as a scene block.
+		this.sinkCount = this.labelGroups(SINK, this.sinkGroup, this.sinkSize, this.bodyOut);
+		this.sourceCount = this.labelGroups(SOURCE, this.srcGroup, this.srcSize, this.bodyIn);
+		this.bodyDirty = false;
+	}
+
+	/** Flow one object group gets in the body it sits in: the weaker side sets the pace, capped. */
+	objectFlow(body, isSource) {
+		const into = this.bodyIn[body], out = this.bodyOut[body], pair = Math.min(into, out);
+		if (pair <= 0) return 0;
+		const amount = Math.max(0, this.par.sinkSource ?? 0);
+		const capped = Math.min(1, MAX_FLOW / (amount * pair));
+		return (amount * capped * pair) / (isSource ? into : out);
+	}
+
+	/** Label every connected body of free water, so objects can be balanced inside their own body. */
+	labelFluid() {
+		const { N, W, solid, fluid, stack } = this;
+		fluid.fill(0);
+		let bodies = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (fluid[i] || solid[i]) continue;
+				const id = ++bodies;
+				let top = 0;
+				fluid[i] = id;
+				stack[top++] = i;
+				while (top > 0) {
+					const c = stack[--top], x = c % W, row = (c / W) | 0;
+					if (x > 1 && !fluid[c - 1] && !solid[c - 1]) {
+						fluid[c - 1] = id;
+						stack[top++] = c - 1;
+					}
+					if (x < N && !fluid[c + 1] && !solid[c + 1]) {
+						fluid[c + 1] = id;
+						stack[top++] = c + 1;
+					}
+					if (row > 1 && !fluid[c - W] && !solid[c - W]) {
+						fluid[c - W] = id;
+						stack[top++] = c - W;
+					}
+					if (row < N && !fluid[c + W] && !solid[c + W]) {
+						fluid[c + W] = id;
+						stack[top++] = c + W;
+					}
+				}
+			}
+		return bodies;
+	}
+
+	/** Flood fill one object kind into `group`, writing each group's cell count into `size`. */
+	labelGroups(kind, group, size, bodies) {
+		const { N, W, type, solid, fluid, stack } = this;
 		group.fill(0);
 		let groups = 0;
 		for (let y = 1; y <= N; y++)
@@ -248,8 +327,9 @@ class Water {
 						stack[top++] = c + W;
 					}
 				}
-				groupSize[id] = count;
-			}
+			size[id] = count;
+			bodies[fluid[i]]++;
+		}
 		return groups;
 	}
 

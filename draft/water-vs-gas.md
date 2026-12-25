@@ -20,19 +20,42 @@ frames for the same pages. Logs: `experiments/logs/water.log` and `experiments/l
 5. The UI had no way to size an object: `Sink / source` (0–24 cell vols/s each, default 8) is a new
    slider next to `Depletion`, and the status line reports inflow and outflow separately.
 
+## Objects are paired inside each body of water
+
+A closed box of incompressible water cannot take water in without letting the same amount out, yet the
+solver used to hide a lone source by spreading its imbalance over every cell (the mean-divergence
+correction). A single 4 cell vols/s source therefore painted a permanent radial speed field with no
+sink anywhere — flow that cannot exist. `prepareDepletion()` now labels the connected bodies of water
+and balances each one separately:
+
+- within a body, the weaker side sets the pace: two sources and one sink of 6 give each source 3 and
+  the sink 6;
+- a body with only sources or only sinks stays perfectly still (`in 0.00/s, out 0.00/s`);
+- a source in one pocket and a sink in another pocket do nothing, because they cannot trade water.
+
+Ambient depletion stays its own pair (a drain everywhere, refilled at the sources), so it works without
+a sink. The gas model needs none of this: gas is compressible, so a lone source or sink in `gas.js` is
+legal and simply changes the mass.
+
+The labels are cached: `markSolid()` notices when a wall or a painted object changed and only then
+re-runs the flood fills, so pairing costs ~0 % of a steady tick (`prepareDepletion` is back to 4.6 %).
+
+The flat scene now has one source and one sink, so the blank canvas shows the dipole instead of an
+inert source.
+
 ## Cost per tick (ms, momentum on unless noted)
 
 | grid | scene | gas | water | gas, momentum off | water, momentum off |
 | --- | --- | --- | --- | --- | --- |
-| 64² | maze | 0.81 | 0.91 | 2.14 | 0.82 |
-| 64² | flat | 0.97 | 1.06 | 1.49 | 0.98 |
-| 64² | noise | 0.97 | 1.09 | 1.85 | 1.86 |
-| 256² | maze | 13.68 | 14.73 | 37.84 | 13.35 |
-| 256² | flat | 16.22 | 16.56 | 24.97 | 15.32 |
-| 256² | noise | 16.31 | 16.72 | 31.21 | 15.36 |
+| 64² | maze | 0.81 | 0.89 | 2.14 | 0.79 |
+| 64² | flat | 0.97 | 1.05 | 1.49 | 0.96 |
+| 64² | noise | 0.97 | 1.07 | 1.85 | 1.81 |
+| 256² | maze | 13.68 | 14.28 | 37.84 | 13.00 |
+| 256² | flat | 16.22 | 16.11 | 24.97 | 14.98 |
+| 256² | noise | 16.31 | 16.36 | 31.21 | 14.90 |
 
-Headless Chromium, three views, noise scene (`perf.summary`): water 1.73 / 7.61 / 23.64 ms per frame
-at 64 / 128 / 256 (60, 60, 36 fps), gas 1.37 / 6.36 / 18.24 ms (60, 60, 45 fps).
+Headless Chromium, three views, noise scene (`perf.summary`): water 2.09 / 8.03 / 20.08 ms per frame
+at 64 / 128 / 256 (60, 60, 42 fps), gas 1.37 / 6.36 / 18.24 ms (60, 60, 45 fps).
 
 Two headlines:
 
@@ -85,7 +108,7 @@ feel fast (rooms, doors, blowers), water where the slow, swirling look is the po
 1. **Multigrid V-cycle for the projection.** The only way to stop paying `sweeps × N²`: a V-cycle is
    one or two sweeps' worth of work for a converged field, so 3–5× cheaper at 256². That is the one
    change that would make water comfortable at 256² in the browser.
-2. Cache the object flood fills (2 % of a tick): recompute only when `type` or the wall mask changes.
+2. ~~Cache the object flood fills~~ done: `markSolid()` invalidates, a steady tick does no labelling.
 3. `advectVelocity` closes faces twice; with momentum on the first pair is redundant (~1.5 %).
 4. Merge the pressure recentring pass into `statistics()` (~1 %).
 5. `MAX_SPEED`, `CFL` and the sweep count interact: at 16 sweeps the maze tops out near 3 cells/s. A
@@ -100,12 +123,8 @@ feel fast (rooms, doors, blowers), water where the slow, swirling look is the po
 2. **Momentum advection is not mirror symmetric**: a centred source gives a field that is exactly
    symmetric under x↔y but 0.5–4 % off under a mirror, growing with amplitude. Visually harmless;
    the symmetry test in `tests/water.js` therefore uses a relative tolerance.
-3. **An unbalanced field cools the box at twice its drain rate**: with a sink and no source, the
-   projection removes the mean divergence and every free cell then expands, which removes a little
-   heat everywhere as well. At 16² that is 18 K/s, at 64² 1.2 K/s, at 256² 0.07 K/s. Acceptable for a
-   game, but worth knowing before making a single sink the whole scene.
-4. **Ambient depletion is grid dependent**: the drain is per cell, so the same 1 %/s moves four times
+3. **Ambient depletion is grid dependent**: the drain is per cell, so the same 1 %/s moves four times
    as much water on a 128² grid. The scenes scale it by `64 / N`; a hand-written scene must too.
-5. The maze ground is held at 100 K, so over two minutes of simulated time the whole maze water
+4. The maze ground is held at 100 K, so over two minutes of simulated time the whole maze water
    reaches the wall temperature (98 K at the sink). Correct physics, but it turns the heat-arrival
    demo cold if you let it run; the first three seconds are the interesting ones.

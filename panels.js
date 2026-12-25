@@ -222,7 +222,7 @@ function setupPanels(container, views) {
 			const brush = pointer.brush(panel), { builder } = pointer, building = builder !== null && builder.active;
 			const tool = building ? builder.tool : TOOLS[brush];
 			let hintText = tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.";
-			if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: sink.";
+			if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: sink. Water does not compress, so a body only flows when it has both and the weaker side sets the pace.";
 			else if (liquid && brush === "temperature") hintText = "Left: heat the water. Right: cool it.";
 			else if (liquid && mode === "speed") hintText = "How fast the water moves.";
 			else if (liquid && mode === "direction") hintText = "Hue shows where the water is heading.";

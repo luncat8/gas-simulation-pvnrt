@@ -145,7 +145,8 @@ const SCENES = {
 		label: "Flat",
 		build(g) {
 			const scale = 64 / g.N;
-			block(g, 0.5, 0.5, 2, SOURCE);
+			block(g, 0.3, 0.5, 2, SOURCE);
+			block(g, 0.75, 0.5, 2, SINK);
 			return { par: { depletion: 0.002 * scale }, pin: [0.5, 0.375] };
 		},
 	},

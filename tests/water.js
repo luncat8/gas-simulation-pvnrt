@@ -85,27 +85,60 @@ describe("sink and source objects", () => {
 		assert.ok(finite(g));
 	});
 
-	it("pulls water with a sink and no source at all", () => {
-		const g = world(16, { depletion: 0, sinkSource: 8, conduct: 0, viscosity: 0 });
-		const sink = index(g, 8, 8);
-		g.type[sink] = SINK;
+	it("keeps a body still when it has only a source or only a sink", () => {
+		for (const kind of [SOURCE, SINK]) {
+			const g = world(16, { depletion: 0, sinkSource: 8, conduct: 0, viscosity: 0 });
+			const cell = index(g, 8, 8);
+			g.type[cell] = kind;
+			g.markSolid();
+			g.prepareDepletion();
+			assert.equal(g.q[cell], 0, `${kind} flows alone`);
+			assert.equal(g.sourceCurrent, 0);
+			assert.equal(g.sinkCurrent, 0);
+			run(g, 60);
+			assert.ok(g.sMax < 1e-6, `speed ${g.sMax}`);
+			assert.ok(Math.abs(g.tMean - T0) < 1e-4, `mean ${g.tMean}`);
+			assert.ok(finite(g));
+		}
+	});
+
+	it("lets the weaker side set the flow of one body", () => {
+		const g = world(16, { depletion: 0, sinkSource: 6 });
+		g.type[index(g, 2, 2)] = SOURCE;
+		g.type[index(g, 13, 2)] = SOURCE;
+		g.type[index(g, 8, 13)] = SINK;
 		g.markSolid();
 		g.prepareDepletion();
-		assert.equal(g.sourceCurrent, 0);
-		assert.ok(Math.abs(g.sinkCurrent - 8) < 1e-5);
-		run(g, 60);
-		// A drain carries heat out, but it must stay a slow, even drift and never a hot or frozen spot.
-		assert.ok(g.tMean < T0 && g.tMean > T0 - 30, `mean ${g.tMean}`);
-		assert.ok(g.tMax < T0 + 5, `max ${g.tMax}`);
-		assert.ok(g.drained[sink] > 1);
-		assert.ok(g.p[sink] < -1e-3);
-		assert.ok(finite(g));
+		// Two sources and one sink in one body: the sink takes six, so each source pushes three.
+		assert.ok(Math.abs(g.sinkCurrent - 6) < 1e-5);
+		assert.ok(Math.abs(g.q[index(g, 2, 2)] - 3) < 1e-5);
+		assert.ok(Math.abs(g.sourceCurrent - g.sinkCurrent) < 1e-5);
+	});
+
+	it("pairs objects inside each separate body of water", () => {
+		const g = world(16, { depletion: 0, sinkSource: 6 });
+		for (let y = 0; y < g.N; y++) g.type[index(g, 8, y)] = SOLID;
+		g.type[index(g, 3, 8)] = SOURCE;
+		g.type[index(g, 5, 8)] = SINK;
+		g.markSolid();
+		g.prepareDepletion();
+		const left = Math.abs(g.q[index(g, 5, 8)]);
+		assert.ok(Math.abs(left - 6) < 1e-5, `pairs across the wall: ${left}`);
+		assert.ok(Math.abs(g.sourceCurrent - g.sinkCurrent) < 1e-5);
+		g.type[index(g, 3, 8)] = 0;
+		g.type[index(g, 12, 8)] = SOURCE;
+		g.markSolid();
+		g.prepareDepletion();
+		// The remaining sink is in the left body and the new source in the right one: nothing flows.
+		assert.ok(Math.abs(g.sourceCurrent) < 1e-5, `inflow ${g.sourceCurrent}`);
+		assert.ok(Math.abs(g.sinkCurrent) < 1e-5);
 	});
 
 	it("gives a clicked cell the same pull as a scene block", () => {
 		const cell = world(16, { depletion: 0, sinkSource: 6 });
 		const block = world(16, { depletion: 0, sinkSource: 6 });
 		for (const g of [cell, block]) {
+			g.type[index(g, 2, 8)] = SOURCE;
 			g.type[index(g, 8, 8)] = SINK;
 			g.markSolid();
 		}
