@@ -26,7 +26,7 @@ const PRESSURE_ITERS = 32;
 const PRESSURE_REG = 1e-4;
 const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
-const SINK_BOOST = 4;
+const MAX_FLOW = 40;
 
 class Water {
 	liquid = true;
@@ -42,6 +42,8 @@ class Water {
 	sMax = 0;
 	divMax = 0;
 	sourceCurrent = 0;
+	sinkCurrent = 0;
+	correction = 0;
 	volume = 0;
 	volume0 = 0;
 	volumeIn = 0;
@@ -81,6 +83,10 @@ class Water {
 		this.solid = new Uint8Array(this.W * this.W);
 		this.drained = f();
 		this.drainedT = f();
+		// Object grouping scratch: one id map per kind, both sized once so a tick never allocates.
+		this.group = new Int32Array(this.W * this.W);
+		this.groupSize = new Int32Array(this.W * this.W);
+		this.stack = new Int32Array(this.W * this.W);
 		this.reset();
 	}
 
@@ -101,7 +107,7 @@ class Water {
 		this.measureGround();
 		this.pMin = this.pMax = this.pMean = this.pDev = 0;
 		this.tMin = this.tMax = this.tMean = T;
-		this.sMax = this.divMax = this.sourceCurrent = this.time = 0;
+		this.sMax = this.divMax = this.sourceCurrent = this.sinkCurrent = this.correction = this.time = 0;
 		this.sub = 0;
 		this.dt = 0;
 		let volume = 0;
@@ -150,7 +156,7 @@ class Water {
 			this.T = this.T1;
 			this.T1 = a;
 			this.volumeIn += this.sourceCurrent * this.dt;
-			this.volumeOut += this.sourceCurrent * this.dt;
+			this.volumeOut += this.sinkCurrent * this.dt;
 		}
 		this.time += sub * this.dt;
 		this.mass = this.volume;
@@ -160,40 +166,103 @@ class Water {
 		this.statistics();
 	}
 
-	/** Pair every depletion with an equal source injection; no source means no depletion. */
+	/** Pair every ambient depletion with an equal injection at the sources. */
 	prepareDepletion() {
-		const { N, W, type, solid, par } = this;
-		this.deplete.fill(0);
-		this.q.fill(0);
-		let sources = 0;
-		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (type[i] === SOURCE && !solid[i]) sources++;
+		const { N, W, type, solid, par, q, deplete, group, groupSize } = this;
+		q.fill(0);
+		deplete.fill(0);
+		const amount = Math.max(0, par.sinkSource ?? 0);
 		const rate = Math.max(0, par.depletion || 0);
+		// A click is one group, so a single clicked cell pulls as hard as a scene block.
+		const sinks = amount > 0 ? this.labelGroups(SINK) : 0;
+		if (sinks > 0) {
+			const each = amount * sinks > MAX_FLOW ? MAX_FLOW / sinks : amount;
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) if (group[i]) q[i] -= each / groupSize[group[i]];
+		}
+		const sources = this.labelGroups(SOURCE);
+		if (sources > 0 && amount > 0) {
+			const each = amount * sources > MAX_FLOW ? MAX_FLOW / sources : amount;
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) if (group[i]) q[i] += each / groupSize[group[i]];
+		}
+		// Ambient drain needs a source to refill it; without one, nothing is lost.
 		if (!sources || rate === 0) {
-			this.sourceCurrent = 0;
+			this.measureCurrents();
 			return;
 		}
 		let total = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i] || type[i] === SOURCE) continue;
-				const d = Math.min(rate * (type[i] === SINK ? SINK_BOOST : 1), MAX_DEPLETION_RATE);
-				this.deplete[i] = d;
+				if (solid[i] || type[i] === SOURCE || type[i] === SINK) continue;
+				const d = Math.min(rate, MAX_DEPLETION_RATE);
+				deplete[i] = d;
 				total += d;
 			}
-		const cap = MAX_SOURCE_CURRENT * sources;
-		const scale = total > cap ? cap / total : 1;
-		if (scale < 1)
+		// Four times the per-cell source ceiling per source group keeps a big grid from draining like a jet.
+		const cap = MAX_SOURCE_CURRENT * 4 * sources;
+		const shrink = total > cap ? cap / total : 1;
+		if (shrink < 1)
 			for (let y = 1; y <= N; y++)
-				for (let i = y * W + 1, e = i + N; i < e; i++) this.deplete[i] *= scale;
-		total *= scale;
-		const add = total / sources;
+				for (let i = y * W + 1, e = i + N; i < e; i++) deplete[i] *= shrink;
+		total *= shrink;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i]) continue;
-				this.q[i] = type[i] === SOURCE ? add : -this.deplete[i];
+				if (group[i]) q[i] += total / sources / groupSize[group[i]];
+				else if (!solid[i]) q[i] -= deplete[i];
 			}
-		this.sourceCurrent = total;
+		this.measureCurrents();
+	}
+
+	/** Flood fill one object kind into `group`, writing each group's cell count into `groupSize`. */
+	labelGroups(kind) {
+		const { N, W, type, solid, group, groupSize, stack } = this;
+		group.fill(0);
+		let groups = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (group[i] || solid[i] || type[i] !== kind) continue;
+				const id = ++groups;
+				let top = 0, count = 0;
+				group[i] = id;
+				stack[top++] = i;
+				while (top > 0) {
+					const c = stack[--top], x = c % W;
+					count++;
+					if (x > 1 && !group[c - 1] && !solid[c - 1] && type[c - 1] === kind) {
+						group[c - 1] = id;
+						stack[top++] = c - 1;
+					}
+					if (x < N && !group[c + 1] && !solid[c + 1] && type[c + 1] === kind) {
+						group[c + 1] = id;
+						stack[top++] = c + 1;
+					}
+					if (c > W && !group[c - W] && !solid[c - W] && type[c - W] === kind) {
+						group[c - W] = id;
+						stack[top++] = c - W;
+					}
+					if (c + W < group.length && !group[c + W] && !solid[c + W] && type[c + W] === kind) {
+						group[c + W] = id;
+						stack[top++] = c + W;
+					}
+				}
+				groupSize[id] = count;
+			}
+		return groups;
+	}
+
+	/** Split the finished q field into what enters and what leaves, for the status line. */
+	measureCurrents() {
+		const { N, W, q } = this;
+		let inflow = 0, outflow = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				const a = q[i];
+				if (a > 0) inflow += a;
+				else if (a < 0) outflow -= a;
+			}
+		this.sourceCurrent = inflow;
+		this.sinkCurrent = outflow;
 	}
 
 	/** Upwind face advection; momentum off deliberately skips this pass. */
@@ -284,7 +353,7 @@ class Water {
 				sum += r;
 				count++;
 			}
-		const correction = count ? sum / count : 0;
+		const correction = (this.correction = count ? sum / count : 0);
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) rhs[i] -= correction;
 		for (let k = 0; k < PRESSURE_ITERS; k++) {
@@ -327,7 +396,7 @@ class Water {
 
 	/** Conservative upwind temperature flux and external source/depletion mixing. */
 	transportTemperature() {
-		const { N, W, T, T1, u, v, fx, fy, q, type, solid, par, dt } = this;
+		const { N, W, T, T1, u, v, fx, fy, q, type, solid, par, dt, correction } = this;
 		const conduct = Math.min(Math.max(0, par.conduct || 0), 0.2 / dt), srcT = par.srcT || T0;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
@@ -351,10 +420,12 @@ class Water {
 					continue;
 				}
 				const left = x === 1 ? 0 : fx[i - 1], top = y === 1 ? 0 : fy[i - W];
-				const external = dt * q[i] * (q[i] > 0 ? srcT : T[i]);
+				// The projection removed the mean divergence, so that is the flow the cells actually see.
+				const qe = q[i] - correction;
+				const external = dt * qe * (qe > 0 && type[i] === SOURCE ? srcT : T[i]);
 				T1[i] = Math.max(T_MIN, T[i] - (fx[i] - left) - (fy[i] - top) + external);
-				if (q[i] < 0 && type[i] === SINK) {
-					const amount = -q[i] * dt;
+				if (qe < 0 && type[i] === SINK) {
+					const amount = -qe * dt;
 					this.drained[i] += amount;
 					this.drainedT[i] += amount * T[i];
 				}

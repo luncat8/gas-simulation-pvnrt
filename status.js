@@ -30,7 +30,6 @@ function setupStatus() {
 
 	const update = () => {
 		const g = run.gas, c = probeCell(), liquid = Boolean(g.liquid);
-		const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
 		if (c) {
 			const kind = (c.wall ? ", wall" : "") + (c.object ? `, ${c.object}` : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
 			if (liquid) {
@@ -53,9 +52,10 @@ function setupStatus() {
 			setText(
 				massEl,
 				`${g.time.toFixed(1)} s simulated, ${g.volume.toFixed(1)} cell volumes in the box ` +
-				`(source ${g.sourceCurrent.toFixed(2)}/s, ${g.volumeOut.toFixed(1)} depleted, balance error ${error.toExponential(0)}, max divergence ${fmt(g.divMax)})`,
+				`(in ${g.sourceCurrent.toFixed(2)}/s, out ${g.sinkCurrent.toFixed(2)}/s, ${g.volumeOut.toFixed(1)} drained, max divergence ${fmt(g.divMax)})`,
 			);
 		} else {
+			const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
 			setText(
 				massEl,
 				`${g.time.toFixed(1)} s simulated, ${g.mass.toFixed(1)} mol in the box ` +

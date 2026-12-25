@@ -23,7 +23,7 @@ const TARGETS = {
 	water: {
 		dir: ".",
 		files: ["prototype/water-solver/water.js", "prototype/water-solver/scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
-		exports: "({ Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, AIR, BRUSH, WALL, MIN_FRICTION, OCCUPIED, MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, SINK_BOOST, DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
+		exports: "({ Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, AIR, BRUSH, WALL, MIN_FRICTION, OCCUPIED, MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES, loadScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
 	},
 };
 

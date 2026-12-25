@@ -45,6 +45,11 @@ const VIEW_MARKUP = `
 					<input type="range" class="tool-depletion" min="0" max="1" step="0.01" />
 					<span class="slider-text tool-depletion-text"></span>
 				</label>
+				<label class="slider tool-sinksource-row" hidden>
+					<span>Sink / source</span>
+					<input type="range" class="tool-sinksource" min="0" max="24" step="1" />
+					<span class="slider-text tool-sinksource-text"></span>
+				</label>
 				<div class="tools-row" style="margin-top:0.625rem">
 					<label class="num-label"><span class="tool-srcp-label">Source</span><input type="number" inputmode="decimal" min="0" step="any" class="num-input tool-srcp" /><span class="muted tool-srcp-unit">kPa</span></label>
 					<label class="num-label">at<input type="number" inputmode="decimal" min="50" step="any" class="num-input tool-srct" /><span class="muted">K</span></label>
@@ -142,6 +147,9 @@ function setupPanels(container, views) {
 		const depSlider = frag.querySelector(".tool-depletion");
 		const depText = frag.querySelector(".tool-depletion-text");
 		const depLabel = frag.querySelector(".tool-depletion-label");
+		const sinkRow = frag.querySelector(".tool-sinksource-row");
+		const sinkSlider = frag.querySelector(".tool-sinksource");
+		const sinkText = frag.querySelector(".tool-sinksource-text");
 		const srcPInput = frag.querySelector(".tool-srcp");
 		const srcPLabel = frag.querySelector(".tool-srcp-label");
 		const srcPUnit = frag.querySelector(".tool-srcp-unit");
@@ -214,7 +222,7 @@ function setupPanels(container, views) {
 			const brush = pointer.brush(panel), { builder } = pointer, building = builder !== null && builder.active;
 			const tool = building ? builder.tool : TOOLS[brush];
 			let hintText = tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.";
-			if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: stronger depletion sink.";
+			if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: sink.";
 			else if (liquid && brush === "temperature") hintText = "Left: heat the water. Right: cool it.";
 			else if (liquid && mode === "speed") hintText = "How fast the water moves.";
 			else if (liquid && mode === "direction") hintText = "Hue shows where the water is heading.";
@@ -240,12 +248,17 @@ function setupPanels(container, views) {
 			} else if (mode === "pressure") {
 				depSlider.value = String(par.depletion);
 				setText(depText, `${+(par.depletion * 100).toFixed(2)}% / s`);
-				depSlider.title = liquid ? "Paired cell depletion; without a source it is zero" : "Global gas depletion";
+				depSlider.title = liquid ? "Ambient drain: every free cell loses a little water, refilled at the sources" : "Global gas depletion";
 				setText(depLabel, "Depletion");
+				sinkRow.hidden = !liquid;
+				const sinkSource = par.sinkSource ?? 0;
+				sinkSlider.value = String(sinkSource);
+				setText(sinkText, sinkSource ? `${sinkSource}/s each` : "off");
+				sinkSlider.title = "How hard each sink pulls and each source pushes, one click or a whole scene block";
 				setText(srcPLabel, liquid ? "Source current" : "Source");
 				setText(srcPUnit, liquid ? "cell vol/s" : "kPa");
 				srcPInput.disabled = liquid;
-				srcPInput.title = liquid ? "Sum of all capped cell depletions" : "";
+				srcPInput.title = liquid ? "Sum of all source inflow" : "";
 				syncNum(srcPInput, liquid ? g.sourceCurrent : par.srcP);
 				syncNum(srcTInput, par.srcT);
 			} else if (mode === "friction") {
@@ -281,6 +294,7 @@ function setupPanels(container, views) {
 			updateTools();
 		});
 		depSlider.addEventListener("input", () => run.set({ depletion: depSlider.valueAsNumber }));
+		sinkSlider.addEventListener("input", () => run.set({ sinkSource: sinkSlider.valueAsNumber }));
 		conductSlider.addEventListener("input", () => run.set({ conduct: conductValue(conductSlider.valueAsNumber) }));
 		bindNum(srcPInput, 0, () => run.gas.liquid ? run.gas.sourceCurrent : run.gas.par.srcP, (srcP) => {
 			if (!run.gas.liquid) run.set({ srcP });
@@ -305,6 +319,10 @@ function setupPanels(container, views) {
 
 		panel.show(initial);
 		run.on("change", updateTools);
+		// The source current moves with every sink and source painted, so keep it live but cheap.
+		if (tools) run.on("hud", () => {
+			if (run.gas.liquid && !toolsPressure.hidden) syncNum(srcPInput, run.gas.sourceCurrent);
+		});
 		run.on("hud", updateLegend);
 	}
 

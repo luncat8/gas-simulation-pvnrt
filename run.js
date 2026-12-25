@@ -95,7 +95,7 @@ class Run {
 		Object.assign(this.gas.par, patch);
 		const solidChanged = "fricOn" in patch || "fricRate" in patch;
 		if (solidChanged) this.gas.markSolid();
-		if (this.gas.liquid && ("depletion" in patch || solidChanged)) this.gas.prepareDepletion();
+		if (this.gas.liquid && ("depletion" in patch || "sinkSource" in patch || solidChanged)) this.gas.prepareDepletion();
 		this.emit("change");
 	}
 
@@ -256,5 +256,7 @@ class Run {
 			if (af > fp) fp = af;
 		}
 		this.fricPeak = fp;
+		// A fresh friction stroke can turn a cell into a wall, and objects may not sit inside one.
+		this.gas.markSolid();
 	}
 }

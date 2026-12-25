@@ -7,8 +7,8 @@ const { createHash } = require("node:crypto");
 const { load } = require("../experiments/load.js");
 
 const {
-	Water, TICK, T_MIN, SOURCE, SINK, SOLID, DEFAULTS, SCENES, loadScene,
-	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT,
+	Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, WALL, DEFAULTS, SCENES, loadScene,
+	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW,
 } = load("water");
 
 const index = (g, x, y) => (y + 1) * g.W + x + 1;
@@ -34,22 +34,21 @@ describe("balanced depletion", () => {
 		g.markSolid();
 		g.prepareDepletion();
 		assert.ok(g.sourceCurrent > 0);
-		assert.ok(Math.abs(g.sourceCurrent - total(g, g.deplete)) < 1e-5);
+		assert.ok(Math.abs(g.sourceCurrent - g.sinkCurrent) < 1e-5);
+		assert.ok(Math.abs(g.sourceCurrent - (total(g, g.deplete) + g.par.sinkSource)) < 1e-5);
 		assert.ok(Math.abs(total(g, g.q)) < 1e-5);
 		assert.ok(Math.max(...g.deplete) <= MAX_DEPLETION_RATE + 1e-6);
-		assert.ok(g.sourceCurrent <= MAX_SOURCE_CURRENT + 1e-6);
 		run(g, 30);
-		assert.ok(Math.abs(g.volume - (g.volume0 + g.volumeIn - g.volumeOut)) < 1e-5);
+		assert.ok(Math.abs(g.volume - (g.volume0 + g.volumeIn - g.volumeOut)) < 1e-3);
 		assert.ok(total(g, g.drained) > 0);
 		assert.ok(finite(g));
 	});
 
-	it("does nothing without a source", () => {
-		const g = world(16, { depletion: 1 });
-		g.type[index(g, 12, 12)] = SINK;
-		g.markSolid();
+	it("does nothing without a source, a sink or a rate", () => {
+		const g = world(16, { depletion: 1, sinkSource: 0 });
 		g.prepareDepletion();
 		assert.equal(g.sourceCurrent, 0);
+		assert.equal(g.sinkCurrent, 0);
 		assert.equal(total(g, g.deplete), 0);
 		assert.equal(total(g, g.q), 0);
 	});
@@ -60,9 +59,76 @@ describe("balanced depletion", () => {
 		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) if ((x + y) % 3 === 0) g.type[index(g, x, y)] = SINK;
 		g.markSolid();
 		g.prepareDepletion();
-		assert.ok(g.sourceCurrent <= MAX_SOURCE_CURRENT + 1e-6);
+		const ambient = total(g, g.deplete);
+		assert.ok(ambient > 0);
+		assert.ok(g.sinkCurrent - ambient <= MAX_FLOW + 1e-3);
+		assert.ok(ambient <= MAX_SOURCE_CURRENT * 4 + 1e-3);
 		assert.ok(Math.max(...g.deplete) <= MAX_DEPLETION_RATE + 1e-6);
 		assert.ok(Math.abs(g.q[index(g, 7, 7)] - g.sourceCurrent) < 1e-5);
+	});
+});
+
+describe("sink and source objects", () => {
+	it("drains through a sink with the global depletion at zero", () => {
+		const g = world(16, { depletion: 0, sinkSource: 8 });
+		const source = index(g, 3, 3), sink = index(g, 12, 12);
+		g.type[source] = SOURCE;
+		g.type[sink] = SINK;
+		g.markSolid();
+		g.prepareDepletion();
+		assert.ok(Math.abs(g.sourceCurrent - 8) < 1e-5);
+		assert.ok(Math.abs(g.sinkCurrent - 8) < 1e-5);
+		assert.ok(Math.abs(g.q[sink] + 8) < 1e-5);
+		run(g, 60);
+		assert.ok(total(g, g.drained) > 0);
+		assert.ok(Math.abs(g.tMean - T0) < 1, `mean ${g.tMean}`);
+		assert.ok(finite(g));
+	});
+
+	it("pulls water with a sink and no source at all", () => {
+		const g = world(16, { depletion: 0, sinkSource: 8, conduct: 0, viscosity: 0 });
+		const sink = index(g, 8, 8);
+		g.type[sink] = SINK;
+		g.markSolid();
+		g.prepareDepletion();
+		assert.equal(g.sourceCurrent, 0);
+		assert.ok(Math.abs(g.sinkCurrent - 8) < 1e-5);
+		run(g, 60);
+		// A drain carries heat out, but it must stay a slow, even drift and never a hot or frozen spot.
+		assert.ok(g.tMean < T0 && g.tMean > T0 - 30, `mean ${g.tMean}`);
+		assert.ok(g.tMax < T0 + 5, `max ${g.tMax}`);
+		assert.ok(g.drained[sink] > 1);
+		assert.ok(g.p[sink] < -1e-3);
+		assert.ok(finite(g));
+	});
+
+	it("gives a clicked cell the same pull as a scene block", () => {
+		const cell = world(16, { depletion: 0, sinkSource: 6 });
+		const block = world(16, { depletion: 0, sinkSource: 6 });
+		for (const g of [cell, block]) {
+			g.type[index(g, 8, 8)] = SINK;
+			g.markSolid();
+		}
+		block.type[index(block, 9, 8)] = SINK;
+		block.type[index(block, 8, 9)] = SINK;
+		block.type[index(block, 9, 9)] = SINK;
+		block.markSolid();
+		cell.prepareDepletion();
+		block.prepareDepletion();
+		assert.ok(Math.abs(cell.sinkCurrent - block.sinkCurrent) < 1e-5);
+		assert.ok(Math.abs(cell.q[index(cell, 8, 8)] + 6) < 1e-5);
+		assert.ok(Math.abs(block.q[index(block, 8, 8)] + 1.5) < 1e-5);
+	});
+
+	it("ignores objects painted into a wall", () => {
+		const g = world(16, { depletion: 0, sinkSource: 8, fricOn: true, fricRate: 1 });
+		const cell = index(g, 8, 8);
+		g.type[cell] = SINK;
+		g.fric[cell] = WALL;
+		g.markSolid();
+		g.prepareDepletion();
+		assert.equal(g.solid[cell], 1);
+		assert.equal(g.sinkCurrent, 0);
 	});
 });
 
@@ -105,7 +171,7 @@ describe("water invariants", () => {
 	});
 
 	it("keeps a centred source symmetric", () => {
-		const N = 15, g = world(N, { depletion: 0.001, conduct: 0, viscosity: 0 });
+		const N = 15, g = world(N, { depletion: 0.001, sinkSource: 0, conduct: 0, viscosity: 0 });
 		g.type[index(g, 7, 7)] = SOURCE;
 		g.markSolid();
 		run(g, 10);

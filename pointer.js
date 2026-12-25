@@ -108,6 +108,7 @@ class Pointer {
 					for (let x = Math.max(0, cx - reach); x <= Math.min(g.N - 1, cx + reach); x++) {
 						const i = (y + 1) * g.W + x + 1, k = g.type[i];
 						if (this.builder && !this.builder.free(i)) continue;
+						if (s.put && g.solid[i]) continue;
 						if (s.put ? k === 0 || k === SOURCE || k === SINK : k === erase) g.type[i] = s.put;
 					}
 			}

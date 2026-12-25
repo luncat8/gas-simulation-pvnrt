@@ -4,6 +4,7 @@
 const DEFAULTS = {
 	momentum: true,
 	depletion: 0.01,
+	sinkSource: 8,
 	srcT: 300,
 	fricOn: true,
 	fricRate: 1,
@@ -129,20 +130,23 @@ const SCENES = {
 	noise: {
 		label: "Noise maps",
 		build(g) {
+			const scale = 64 / g.N;
 			noise(g.fric, g.N, 35, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
 			noise(g.ground, g.N, 21, GROUND_NOISE.amp, GROUND_NOISE.bias);
 			g.held.fill(1);
 			block(g, 0.23, 0.31, 1, SOURCE);
 			block(g, 0.75, 0.68, 1, SOURCE);
 			block(g, 0.8, 0.2, 1, SINK);
-			return { pin: [0.5, 0.5] };
+			// Ambient drain scales with the cell count, so keep the flow speed of the 64 grid.
+			return { par: { depletion: 0.004 * scale }, pin: [0.5, 0.5] };
 		},
 	},
 	flat: {
 		label: "Flat",
 		build(g) {
+			const scale = 64 / g.N;
 			block(g, 0.5, 0.5, 2, SOURCE);
-			return { pin: [0.5, 0.375] };
+			return { par: { depletion: 0.002 * scale }, pin: [0.5, 0.375] };
 		},
 	},
 	maze: {
