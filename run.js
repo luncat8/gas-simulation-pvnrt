@@ -14,6 +14,7 @@ class Run {
 	routes = [];
 	fricPeak = 0;
 	hold = 400; // K, what the ground brush sets
+	fricFloor = FRICTION_NOISE.bias - FRICTION_NOISE.amp; // 1/s, lowest value a generated friction map reaches
 	stepMs = 0;
 	seed = 100;
 	scene = null;
@@ -120,7 +121,7 @@ class Run {
 	setFriction(kind) {
 		const { fric, N } = this.gas;
 		if (kind === "flat") fric.fill(0);
-		else noise(fric, N, this.seed++, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
+		else noise(fric, N, this.seed++, FRICTION_NOISE.amp, FRICTION_NOISE.bias, this.fricFloor);
 		this.gas.markSolid();
 		this.measureMaps();
 	}
@@ -139,6 +140,12 @@ class Run {
 		this.gas.holdBrush(x, y, this.hold, on);
 		this.gas.measureGround();
 		this.remark();
+	}
+
+	/** Applies to the next generated friction map; 0 makes it positive only. */
+	setFricFloor(floor) {
+		this.fricFloor = floor;
+		this.emit("change");
 	}
 
 	setHold(t) {

@@ -69,6 +69,11 @@ const VIEW_MARKUP = `
 					<input type="range" class="tool-rate" min="0" max="3" step="0.05" />
 					<span class="slider-text tool-rate-text"></span>
 				</label>
+				<label class="slider" title="Lowest friction a generated Noise map reaches. 0 makes it positive only">
+					<span>Minimum</span>
+					<input type="range" class="tool-floor" min="-3" max="5" step="0.1" />
+					<span class="slider-text tool-floor-text"></span>
+				</label>
 				<div class="tools-row tools-row-wide" style="margin-top:0.625rem">
 					<label class="check"><input type="checkbox" class="tool-enabled" />Enabled</label>
 					<div role="group" aria-label="Replace map" class="group">
@@ -157,6 +162,8 @@ function setupPanels(container, views) {
 		const clearBtn = frag.querySelector(".tool-clear");
 		const rateSlider = frag.querySelector(".tool-rate");
 		const rateText = frag.querySelector(".tool-rate-text");
+		const floorSlider = frag.querySelector(".tool-floor");
+		const floorText = frag.querySelector(".tool-floor-text");
 		const enabledCheck = frag.querySelector(".tool-enabled");
 		const noiseBtn = frag.querySelector(".tool-noise");
 		const flatBtn = frag.querySelector(".tool-flat");
@@ -264,6 +271,8 @@ function setupPanels(container, views) {
 			} else if (mode === "friction") {
 				rateSlider.value = String(par.fricRate);
 				setText(rateText, `× ${par.fricRate.toFixed(2)}`);
+				floorSlider.value = String(run.fricFloor);
+				setText(floorText, `${run.fricFloor.toFixed(1)} /s`);
 				enabledCheck.checked = par.fricOn;
 			} else if (mode === "ground") {
 				const holding = brush === "hold";
@@ -302,6 +311,7 @@ function setupPanels(container, views) {
 		bindNum(srcTInput, 50, () => run.gas.par.srcT, (srcT) => run.set({ srcT }));
 		clearBtn.addEventListener("click", () => run.clearCells());
 		rateSlider.addEventListener("input", () => run.set({ fricRate: rateSlider.valueAsNumber }));
+		floorSlider.addEventListener("input", () => run.setFricFloor(floorSlider.valueAsNumber));
 		enabledCheck.addEventListener("change", () => run.set({ fricOn: enabledCheck.checked }));
 		const choose = (tool) => {
 			panel.tool = tool;

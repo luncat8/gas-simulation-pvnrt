@@ -8,7 +8,7 @@ const { load } = require("../experiments/load.js");
 
 const {
 	Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, WALL, DEFAULTS, SCENES, loadScene,
-	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW,
+	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE,
 } = load("water");
 
 const index = (g, x, y) => (y + 1) * g.W + x + 1;
@@ -252,6 +252,27 @@ describe("scene parity", () => {
 			assert.equal(hash(g.fric), fric, `friction map at ${N}`);
 			assert.equal(hash(g.ground), ground, `ground map at ${N}`);
 		}
+	});
+});
+
+describe("friction floor", () => {
+	const interior = (g) => cells(g).map((i) => g.fric[i]);
+
+	it("keeps the lowest generated friction at the floor and the top at bias + amp", () => {
+		const N = 64, map = new Float32Array((N + 2) * (N + 2));
+		const { amp, bias } = FRICTION_NOISE;
+		noise(map, N, 35, amp, bias, 0);
+		const values = interior({ N, W: N + 2, fric: map });
+		assert.ok(values.every((v) => v >= 0), "no negative friction");
+		assert.equal(Math.min(...values), 0);
+		assert.ok(Math.abs(Math.max(...values) - (bias + amp)) < 1e-4);
+	});
+
+	it("leaves the default floor at the old range", () => {
+		const N = 64, a = new Float32Array((N + 2) * (N + 2)), b = new Float32Array(a.length);
+		noise(a, N, 35, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
+		noise(b, N, 35, FRICTION_NOISE.amp, FRICTION_NOISE.bias, FRICTION_NOISE.bias - FRICTION_NOISE.amp);
+		assert.equal(hash(a), hash(b));
 	});
 });
 

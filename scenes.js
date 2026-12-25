@@ -32,8 +32,8 @@ function mulberry32(seed) {
 	};
 }
 
-/** Smooth 2D gradient noise, scaled to exactly bias - amp .. bias + amp. */
-function noise(map, N, seed, amp, bias) {
+/** Smooth 2D gradient noise, scaled to exactly floor .. bias + amp; the floor defaults to bias - amp. */
+function noise(map, N, seed, amp, bias, floor = bias - amp) {
 	const W = N + 2, rnd = mulberry32(seed);
 	const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
 	map.fill(0);
@@ -60,7 +60,7 @@ function noise(map, N, seed, amp, bias) {
 			lo = Math.min(lo, map[i]);
 			hi = Math.max(hi, map[i]);
 		}
-	for (let i = 0; i < map.length; i++) map[i] = ((map[i] - lo) / (hi - lo)) * 2 * amp - amp + bias;
+	for (let i = 0; i < map.length; i++) map[i] = floor + ((map[i] - lo) / (hi - lo)) * (bias + amp - floor);
 }
 
 /** Square of source or sink cells centred on x, y (0..1). size is in cells of the 64 grid. */
