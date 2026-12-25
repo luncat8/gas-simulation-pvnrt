@@ -3,6 +3,7 @@
 
 const DEFAULTS = {
 	momentum: true,
+	gravity: false, // body force on the v faces: hot gas rises, cold sinks, pressure grows with depth
 	depletion: 0.1,
 	srcP: 1000,
 	srcT: 300,
@@ -18,17 +19,6 @@ const DEFAULTS = {
 	cool: 20,
 	outdoor: 0,
 };
-
-/** Closed room. Corners in cells of the 64 grid, walls one such cell thick. */
-function room(g, x0, y0, x1, y1) {
-	const { N, W, type } = g, s = N / 64;
-	const fill = (inset, value) => {
-		for (let y = (y0 + inset) * s; y < (y1 + 1 - inset) * s; y++)
-			type.fill(value, (y + 1) * W + (x0 + inset) * s + 1, (y + 1) * W + (x1 + 1 - inset) * s + 1);
-	};
-	fill(0, SOLID);
-	fill(1, 0);
-}
 
 /** Outdoor air on the outermost cells. */
 function openEdge(g) {
@@ -56,6 +46,16 @@ const SCENES = {
 		build(g) {
 			block(g, 0.5, 0.5, 2, SOURCE);
 			return { pin: [0.5, 0.375] };
+		},
+	},
+	vertical: {
+		label: "Vertical",
+		// Rayleigh-Benard cell: the held floor strip heats the gas, it rises, the held ceiling strip
+		// cools it, and it descends and returns along the floor. Flat low friction is the flow the
+		// plume has to beat. Same id as the liquid scene, so the mode switch keeps it.
+		build(g) {
+			verticalCell(g);
+			return { par: { gravity: true, depletion: 0 }, pin: [0.5, 0.5] };
 		},
 	},
 	maze: {
@@ -95,7 +95,7 @@ const SCENES = {
 
 function loadScene(g, id, scenes = SCENES) {
 	g.reset();
-	g.par = { ...DEFAULTS, momentum: g.par.momentum }; // a choice of solver, so scenes can be compared in it
+	g.par = { ...DEFAULTS, momentum: g.par.momentum, gravity: g.par.gravity }; // a choice of solver, so scenes can be compared in it
 	const setup = scenes[id].build(g);
 	Object.assign(g.par, setup.par);
 	g.measureGround();

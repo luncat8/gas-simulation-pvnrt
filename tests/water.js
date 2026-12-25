@@ -8,7 +8,7 @@ const { load } = require("../experiments/load.js");
 
 const {
 	Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, WALL, DEFAULTS, SCENES, loadScene,
-	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE,
+	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE, GRAVITY,
 } = load("water");
 
 const index = (g, x, y) => (y + 1) * g.W + x + 1;
@@ -236,6 +236,39 @@ describe("water invariants", () => {
 			assert.ok(g.divMax < 0.5, `divergence ${g.divMax}`);
 		});
 	}
+});
+
+describe("gravity", () => {
+	it("holds a still tank down by a linear depth pressure and keeps the volume", () => {
+		const g = world(32, { gravity: true, depletion: 0 });
+		run(g, 400);
+		const col = (y) => g.p[index(g, 16, y)], top = col(2), mid = col(16), bottom = col(29);
+		assert.ok(top < 0 && bottom > 0, `top ${top} bottom ${bottom}`);
+		const lean = (mid - top) / (bottom - mid);
+		assert.ok(Math.abs(lean - 14 / 13) < 0.02, `profile bends: ${lean}`);
+		const expected = 27 * g.dt * (GRAVITY * 64) / g.N;
+		assert.ok(Math.abs((bottom - top) / expected - 1) < 0.05, `span ${bottom - top} vs ${expected}`);
+		assert.ok(g.sMax < 0.02, `speed ${g.sMax}`);
+		assert.equal(g.volume, g.volume0);
+		assert.ok(finite(g));
+	});
+
+	it("loads the vertical scene with gravity on and settles into its depth pressure", () => {
+		const g = world(64);
+		loadScene(g, "vertical");
+		assert.equal(g.par.gravity, true);
+		assert.equal(g.par.depletion, 0);
+		const volume = (run(g, 1), g.volume); // statistics refreshes it: settle counts the scene walls as fluid
+		run(g, 1199);
+		const floor = total(g, g.T, cells(g).filter((i) => { const y = Math.floor(i / g.W) - 1; return y >= 56 && y <= 62; })) / 500;
+		const ceiling = total(g, g.T, cells(g).filter((i) => { const y = Math.floor(i / g.W) - 1; return y >= 1 && y <= 7; })) / 500;
+		assert.ok(g.p[index(g, 32, 61)] > g.p[index(g, 32, 2)], "pressure grows downward");
+		assert.ok(g.sMax < 0.1, `speed ${g.sMax}`);
+		assert.ok(floor > ceiling, `floor ${floor} ceiling ${ceiling}`);
+		assert.ok(finite(g));
+		assert.equal(g.volume, volume);
+		assert.equal(g.volumeIn + g.volumeOut, 0);
+	});
 });
 
 describe("scene parity", () => {

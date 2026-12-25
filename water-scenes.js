@@ -3,6 +3,7 @@
 
 const WATER_DEFAULTS = {
 	momentum: true,
+	gravity: false, // body force on the v faces: the projection holds it as a pressure growing with depth
 	depletion: 0.01,
 	sinkSource: 8,
 	srcT: 300,
@@ -38,6 +39,15 @@ const WATER_SCENES = {
 			return { par: { depletion: 0.002 * scale }, pin: [0.5, 0.375] };
 		},
 	},
+	vertical: {
+		label: "Vertical",
+		// The same cell as the gas scene, but temperature is passive in liquid: gravity only shows as a
+		// pressure growing with depth while the tank holds still. The strip warms the bottom regardless.
+		build(g) {
+			verticalCell(g);
+			return { par: { gravity: true, depletion: 0 }, pin: [0.5, 0.5] };
+		},
+	},
 	maze: {
 		label: "Maze",
 		build(g) {
@@ -57,7 +67,7 @@ const WATER_SCENES = {
 
 function loadWaterScene(g, id) {
 	g.reset();
-	g.par = { ...WATER_DEFAULTS, momentum: g.par.momentum };
+	g.par = { ...WATER_DEFAULTS, momentum: g.par.momentum, gravity: g.par.gravity };
 	const setup = WATER_SCENES[id].build(g);
 	Object.assign(g.par, setup.par);
 	g.markSolid();

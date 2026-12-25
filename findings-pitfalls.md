@@ -24,6 +24,15 @@
 - A constant K/s below the gas has no end: gas ran from the 50 K floor to 790 K. Hold a temperature instead; the exchange then stops by itself.
 - A roofed room is only steady when it starts at `balance`: walls conduct, so any other start drifts towards the outdoors.
 
+## Gravity
+
+- A horizontally uniform hot layer under cold gas is an exact fixed point of the symmetric solver: buoyancy acts only through a horizontal pressure lean, and no float noise breaks the symmetry (a strip heated to 550 K sat at v = 0.01 cells/s for 15 s). Offset the heater and cooler strips in x; the offset columns lean the pressure against each other and a cell turns from the first tick.
+- Held ground under the whole plume is a distributed heat sink: with soak 1 the rising gas was chilled back to 300 K within a few rows and the cell never started. Hold only the heater and cooler strips and let the rest of the ground follow the gas.
+- Gravity keeps real fluxes in a settled box, so float32 state rounding shows as mass drift: ~4 ppm after 80 s of seep, unchanged at 160 s (rounding noise, not a leak — a leak grows linearly). Tolerances in gravity tests: 1e-6 momentum on, 1e-4 with seep legs.
+- A constant-pressure blob (n halved, T doubled, or the reverse) leaves p untouched, so with gravity off it does not move at all and the control shift is exactly zero. In seep the hot blob's rise is non-monotonic for the first ~40 s (re-equilibration after insertion); measure from 60 s on.
+- `step_*_heap_numbers` in the bench logs is machine-dependent: the base commit also measures 228/456 in this sandbox against 0/0 committed. Only the `*_hash` keys compare across machines.
+- Water `volume0` counts scene walls: `settle()` snapshots it before the scene builder adds them. Compare volume against a post-step capture, not `volume0`.
+
 ## Page
 
 - Colour ranges that follow a daily cycle make steady rooms change colour. Ranges with day and night on hold the whole day.

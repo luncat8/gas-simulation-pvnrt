@@ -47,17 +47,17 @@ class Run {
 		this.load(m.first, 64);
 	}
 
-	/** Switch solver. Grid size and momentum carry over; a scene the new mode lacks falls back to its first. */
+	/** Switch solver. Grid size, momentum and gravity carry over; a scene the new mode lacks falls back to its first. */
 	setMode(mode) {
 		if (mode === this.mode || !this.modes[mode]) return;
-		const N = this.gas.N, momentum = this.gas.par.momentum;
+		const N = this.gas.N, momentum = this.gas.par.momentum, gravity = this.gas.par.gravity;
 		this.mode = mode;
 		const m = this.modes[mode];
 		this.Solver = m.Solver;
 		this.scenes = m.scenes;
 		this.defaults = m.defaults;
 		this.loadScene = m.load;
-		this.gas = new m.Solver(N, { ...m.defaults, momentum });
+		this.gas = new m.Solver(N, { ...m.defaults, momentum, gravity });
 		this.load(m.scenes[this.scene] ? this.scene : m.first, N);
 		this.emit("mode");
 	}

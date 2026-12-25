@@ -10,6 +10,7 @@ const MAX_SPEED = 30;
 // Red-black SOR converged in fewer sweeps but cost more per sweep and blew up below eight.
 const PRESSURE_ITERS = 16;
 const PRESSURE_REG = 1e-4;
+const GRAVITY = 10; // cells/s^2 at the 64 grid of gravity on the v faces, scaled by 64 / N. The projection settles it into a depth pressure
 const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
 const MAX_FLOW = 40;
@@ -368,11 +369,13 @@ class Water {
 		this.closeFaces(v1, W);
 	}
 
-	/** Implicit drag/pump and explicit viscosity on the predicted snapshot. */
+	/** Implicit drag/pump and explicit viscosity on the predicted snapshot. Gravity pulls the v faces
+	 * down; the projection then holds it as a pressure that grows with depth and the tank stays still. */
 	forces() {
 		const { N, W, u, v, u1, v1, fric, solid, par, dt } = this;
 		const nu = Math.min(Math.max(0, par.viscosity || 0), 0.2 / dt);
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
+		const body = par.gravity ? (GRAVITY * 64) / N : 0;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const j = i + 1, a = u1[i];
@@ -395,7 +398,7 @@ class Water {
 					const up = y === 1 || solid[i - W] ? c : v1[i - W];
 					const down = y === N - 1 || solid[b + W] ? c : v1[b + W];
 					const k = kf * (fric[i] + fric[b]), drag = DRAG + k;
-					let next = (c + dt * nu * (left + right + up + down - 4 * c)) / (1 + dt * Math.max(0, drag));
+					let next = (c + dt * nu * (left + right + up + down - 4 * c) + dt * body) / (1 + dt * Math.max(0, drag));
 					if (k < 0) next += dt * -k * c * Math.max(0, 1 - (c * c) / (BOOST * BOOST));
 					v[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
 				}

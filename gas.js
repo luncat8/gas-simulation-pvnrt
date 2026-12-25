@@ -24,6 +24,7 @@ const ISO = 1 / 12; // side-row weight that makes the pressure gradient directio
 const VISCOSITY = 0.5; // cells^2/s
 const SHEAR = 0.35; // extra viscosity where velocity changes sharply (shocks, jets)
 const BULK = 0.03; // damping of compression waves
+const BUOYANCY = 20; // cells/s^2 at the 64 grid of gravity on the v faces, scaled by 64 / N. Scale height R * T / BUOYANCY
 const WALL_CONDUCTION = 0.1; // heat transfer through a wall face, independent of gas mixing
 const CV = 2.5 * R; // J/(mol K), two-atom gas
 const GROUND = 2; // heat held by the ground of a cell, in multiples of its air at P0, T0
@@ -351,11 +352,13 @@ class Gas {
 	// Pass 4, once per axis: a = velocity along the axis (index step s), c = velocity across it (step t).
 	// Everything that opposes motion goes into the denominator, so no friction or speed can make it blow
 	// up. Viscosity is isotropic instead of upwind per axis: that is what keeps round jets round.
-	// Faces of a wall never move, so nothing gets through it.
+	// Faces of a wall never move, so nothing gets through it. Gravity joins the push on the vertical
+	// axis, so a hot cell rises against friction to a terminal speed and the hydrostatic gradient cancels it.
 	velocity(a, c, next, s, t) {
 		const { N, W, n, p, fric, solid, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, half = 0.5 * dt, ib = 1 / (BOOST * BOOST);
+		const body = s === W && par.gravity ? (BUOYANCY * 64) / N : 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
@@ -377,7 +380,7 @@ class Gas {
 				const nu = VISCOSITY + half * v2
 					+ SHEAR * Math.sqrt((d1 * d1 + d2 * d2) + (d3 * d3 + d4 * d4) + 0.5 * (d5 * d5 + d6 * d6));
 
-				let gain = (2 * push) / (inertia + EMPTY)
+				let gain = (2 * push) / (inertia + EMPTY) + body
 					- 0.5 * (a0 * (ap - am) + cr * (tp - tm))
 					+ nu * ((am + ap) + (tm + tp));
 				let loss = 4 * nu + DRAG;
@@ -390,10 +393,13 @@ class Gas {
 	}
 
 	// Pass 4 without momentum: every face moves at the speed where push and resistance balance.
+	// The body force enters as the push it is worth, 0.5 * inertia * body, the inverse of the momentum
+	// pass gain, so both passes share one hydrostatic balance and a settled box never jolts on a switch.
 	seep(next, s, t) {
 		const { N, W, n, p, fric, solid, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, least = dt / SPREAD_MAX;
+		const body = s === W && par.gravity ? (BUOYANCY * 64) / N : 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
@@ -409,7 +415,7 @@ class Gas {
 				// P/n is the speed of sound squared, so this floor caps the diffusion per substep.
 				const total = mid * sum + ISO * ((lo ? sum : p[i - t] + p[j - t]) + (hi ? sum : p[i + t] + p[j + t]));
 				const floor = 0.5 * least * total;
-				next[i] = push / ((resist > floor ? resist : floor) + EMPTY);
+				next[i] = (push + 0.5 * inertia * body) / ((resist > floor ? resist : floor) + EMPTY);
 			}
 		this.close(next, s, t);
 	}

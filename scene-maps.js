@@ -74,6 +74,39 @@ const MAZE_WALL = 4000; // 1/s, solid (see WALL)
 const MAZE_GROUND = 100; // K
 const MAZE_SOAK = 0.06; // 1/s on the 64 grid
 const LANE_FRICTION = 35; // 1/s on the 64 grid. Finer grids make the lane longer, so it drags less
+const VERTICAL_FRICTION = 1; // 1/s, flat in the vertical scenes: low, but the plume still has to beat it
+const VERTICAL_HEATER = 600; // K, the held floor strip of the vertical scenes
+const VERTICAL_COOLER = 260; // K, the held ceiling strip. Offsets the heater in x: a symmetric hot layer under cold sits still, an offset one convects
+
+/** Closed room. Corners in cells of the 64 grid, walls one such cell thick. */
+function room(g, x0, y0, x1, y1) {
+	const { N, W, type } = g, s = N / 64;
+	const fill = (inset, value) => {
+		for (let y = (y0 + inset) * s; y < (y1 + 1 - inset) * s; y++)
+			type.fill(value, (y + 1) * W + (x0 + inset) * s + 1, (y + 1) * W + (x1 + 1 - inset) * s + 1);
+	};
+	fill(0, SOLID);
+	fill(1, 0);
+}
+
+/** Closed room with flat friction, a held heater strip along the bottom left of centre and a held
+ * cooler strip along the ceiling right of centre; all other ground stays free at T0. Held ground
+ * under the whole plume would chill the rise before it can climb, so only the two strips are held.
+ * The offset columns lean the pressure against each other: one convection cell turns from the start. */
+function verticalCell(g) {
+	room(g, 0, 0, 63, 63);
+	g.fric.fill(VERTICAL_FRICTION);
+	g.ground.fill(T0);
+	const { N, W, ground, held } = g, s = N / 64, left = Math.round(N / 8), mid = N / 2, right = (7 * N) / 8;
+	for (let x = left; x < mid; x++) {
+		ground[(N - s) * W + x + 1] = VERTICAL_HEATER;
+		held[(N - s) * W + x + 1] = 1;
+	}
+	for (let x = mid; x < right; x++) {
+		ground[(s + 1) * W + x + 1] = VERTICAL_COOLER;
+		held[(s + 1) * W + x + 1] = 1;
+	}
+}
 
 /**
  * Perfect maze (exactly one open way between any two rooms) above one straight lane with friction.

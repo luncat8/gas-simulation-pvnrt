@@ -56,11 +56,11 @@ getObj().data().action()
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
 	constants.js — owns the constants shared by both solvers (cell types, TICK, T0, T_MIN, WALL, drag, boost). edit for shared constants.
-	scene-maps.js — owns seeded noise, map helpers and the maze generator shared by both scene builders. edit for noise params, map helpers, maze.
+	scene-maps.js — owns seeded noise, map helpers, the room and vertical-cell builders and the maze generator shared by both scene builders. edit for noise params, map helpers, vertical strips, maze.
 	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
 	water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and water constants.
-	scenes.js — owns gas defaults and the noise/flat/maze/house scenes. edit for gas scene parameters.
-	water-scenes.js — owns liquid defaults and the noise/flat/maze scenes. edit for liquid scene parameters and route fixtures.
+	scenes.js — owns gas defaults and the noise/flat/vertical/maze/house scenes. edit for gas scene parameters.
+	water-scenes.js — owns liquid defaults and the noise/flat/vertical/maze scenes. edit for liquid scene parameters and route fixtures.
 	run.js — owns the running simulation of a page and its solver modes (the gas|liquid switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.
 	playback.js — owns scene buttons (rebuilt on a solver switch), pause, step, restart, speed, tracers. header.js: solver switch, grid and momentum of index.html.
 	panels.js — owns the views: markup, picker, legend, tools per field. pointer.js: strokes; a `builder` takes them over on build.html.
@@ -152,6 +152,7 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 the root runs a `gas | liquid` switch; `experiments/logs/root.log` and `experiments/logs/water.log` are the two solver baselines. Run `node experiments/bench.js root water` to renew them; compare hashes with them, times only on one machine.
 `gas.js` and `water.js` share `constants.js` and `scene-maps.js` so both load in one page; `run.gas.liquid` selects the water path through the shared GUI. The header switch calls `run.setMode`, which rebuilds the solver and reloads the scene.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
+`par.gravity` (header checkbox) is the body force of both solvers; the `vertical` scenes preset it on, every other scene inherits the user's choice like `momentum`.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 
