@@ -619,3 +619,40 @@ describe("Tank scene (0.6.3 water components)", () => {
 		assert.ok(finite(g));
 	});
 });
+
+describe("Overflow heat (surface relabel hand-over)", () => {
+	const share = (g, i) => g.surfaces.fraction(i, Math.floor(i / g.W) - 1);
+	const heat = (g) => cells(g).reduce((sum, i) => sum + g.T[i] * (g.wet[i] ? share(g, i) : 0), 0);
+	const sinkCells = (g) => cells(g).filter((i) => i % g.W - 1 >= g.N / 2 && g.wet[i]);
+	// Left chamber filled to the crest, then temperature set per row, then a volume just past the crest.
+	const spilled = (rowT) => {
+		const g = new Water(16, { ...DEFAULTS });
+		loadScene(g, "tank");
+		const left = index(g, 4, 14);
+		g.setLevel(left, 8);
+		for (let y = 0; y < g.N; y++) {
+			for (let x = 0; x < g.N / 2; x++) g.T[index(g, x, y)] = rowT(y);
+			for (let x = g.N / 2; x < g.N; x++) g.T[index(g, x, y)] = T0;
+		}
+		const b = g.surfaces.body[left], before = g.surfaces.volume[b];
+		g.surfaces.place(b, before + 0.5);
+		return { g, before };
+	};
+
+	it("keeps uniform hot water hot when it spills into the sink chamber", () => {
+		const { g, before } = spilled(() => 400);
+		assert.ok(sinkCells(g).length > 0, "water spilled into the sink chamber");
+		const volume = g.surfaces.totalVolume();
+		assert.ok(Math.abs(volume - (before + 0.5)) < 1e-9, `volume ${volume}`);
+		assert.ok(Math.abs(heat(g) - 400 * volume) < 1e-6 * volume, `heat ${heat(g)} vs 400 * volume ${400 * volume}`);
+		for (const i of sinkCells(g)) assert.ok(Math.abs(g.T[i] - 400) < 1e-9, `sink cell carries the overflow temperature, got ${g.T[i]}`);
+	});
+
+	it("carries the surface layer of the source chamber over the crest, not the chamber mean", () => {
+		const { g } = spilled((y) => 300 + 10 * y);
+		const sink = sinkCells(g);
+		assert.ok(sink.length > 0, "water spilled into the sink chamber");
+		const surface = 300 + 10 * 8;
+		for (const i of sink) assert.ok(Math.abs(g.T[i] - surface) < 1e-9, `sink cell at the crest surface ${surface}, got ${g.T[i]}`);
+	});
+});

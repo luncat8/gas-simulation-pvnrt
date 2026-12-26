@@ -104,7 +104,7 @@ class Water {
 		this.bodyOut = new Float32Array(this.W * this.W);
 		this.stack = new Int32Array(this.W * this.W);
 		// Free surface: one level per body. `wet` is shared with it; with the surface off every non-solid cell is wet.
-		this.surfaces = new FreeSurface(N, this.W, this.fluid, this.solid);
+		this.surfaces = new FreeSurface(N, this.W, this.fluid, this.solid, () => this.T);
 		this.wet = this.surfaces.wet;
 		this.reset();
 	}

@@ -83,10 +83,10 @@ const WATER_SCENES = {
 		label: "Tank",
 		// Divider from bottom to half height (row 32): source in left chamber, sink in right chamber.
 		// Left starts just below the divider top so water overflows into the right chamber soon after start.
+		// The source is hot (500) so the overflow carries visible heat into the sink chamber.
 		build(g) {
 			// Half-height divider from the bottom; wall thickness scales with the grid like room() does.
 			// Source in the left chamber, sink in the right chamber.
-			// Left starts just below the divider top so water overflows into the right chamber soon after start.
 			const { N, W, type } = g, s = Math.max(1, Math.round(N / 64));
 			for (let y = 0; y < N; y++)
 				for (let x = 0; x < N; x++)
@@ -98,7 +98,7 @@ const WATER_SCENES = {
 			block(g, 0.75, 0.75, 2, SINK);
 			const left = (Math.round(0.75 * N) + 1) * W + Math.round(0.25 * N) + 1;
 			const right = (Math.round(0.75 * N) + 1) * W + Math.round(0.75 * N) + 1;
-			return { par: { surface: true, gravity: true, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
+			return { par: { surface: true, gravity: true, depletion: 0, srcT: 500 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
 		},
 	},
 };

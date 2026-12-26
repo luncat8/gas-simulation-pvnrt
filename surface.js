@@ -11,11 +11,30 @@ const GAP_TOL = 1e-3;
 
 /** One level per connected water body. Chambers connected only above the water level keep separate levels. */
 class FreeSurface {
-	constructor(N, W, fluid, solid) {
+	constructor(N, W, fluid, solid, temperature) {
 		this.N = N;
 		this.W = W;
 		this.fluid = fluid; // static cavities (owned by Water, used by velocity solver)
 		this.solid = solid;
+		this.temperature = temperature; // accessor: the solver swaps its T buffers every tick
+		this.heatOld = new Float64Array(W * W); // shares before a relabel, for the heat hand-over
+		this.heatSum = new Float64Array(W * W + 2);
+		this.heatMass = new Float64Array(W * W + 2);
+		this.siteTemp = new Float64Array(W * W + 2);
+		this.siteSet = new Uint32Array(W * W + 2);
+		this.siteStamp = 0;
+		// Spills of one relabel, one slot per donor: the receiver cell and the overflow temperature.
+		// The pending list holds the donors of the current fixpoint iteration only.
+		this.pendingBody = new Int32Array(W * W + 2);
+		this.pendingExcess = new Float64Array(W * W + 2);
+		this.pendingProbe = new Float64Array(W * W + 2);
+		this.pendingCount = 0;
+		this.donorSlot = new Int32Array(W * W);
+		this.donorStamp = new Uint32Array(W * W);
+		this.relabelStamp = 0;
+		this.spillSite = new Int32Array(W * W + 2);
+		this.spillTemp = new Float64Array(W * W + 2);
+		this.spillCount = 0;
 		const f = () => new Float64Array(W * W);
 		this.volume = f();
 		this.level = f();
@@ -109,10 +128,13 @@ class FreeSurface {
 			for (let y = 0; y < N; y++)
 				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) if (solid[i]) lost += prevFrac[i];
 
+		this.spillCount = 0;
+		this.relabelStamp++;
 		let iters = 0;
 		for (iters = 1; iters <= RELABEL_MAX_ITERS; iters++) {
 			prevWet.set(wet);
 			if (!(iters === 1 && (fromPrevFrac || exactVols))) this.capture();
+			if (iters === 1) this.heatOld.set(prevFrac);
 			let n = this.labelWetComponents(wet, body, this.seed);
 			this.bodies = n;
 			if (!n) {
@@ -149,7 +171,7 @@ class FreeSurface {
 			// Pass 1: solve each body. A region's volume jumps by whole rows at integer row boundaries
 			// (water spilling over a divider); a target inside the jump is filled to the boundary and
 			// the excess is handed to the deepest reachable region downstream.
-			const spills = [];
+			this.pendingCount = 0;
 			for (let b = 1; b <= n; b++) {
 				if (volume[b] > capacity[b]) volume[b] = capacity[b];
 				const probe = this.bisectLevel(this.seed[b], volume[b]);
@@ -160,15 +182,19 @@ class FreeSurface {
 				}
 				const s = Math.ceil(probe - 1e-9);
 				const filled = this.regionVolume(this.seed[b], s);
-				spills.push(b, volume[b] - filled, probe);
+				this.pendingBody[this.pendingCount] = b;
+				this.pendingExcess[this.pendingCount] = volume[b] - filled;
+				this.pendingProbe[this.pendingCount] = probe;
+				this.pendingCount++;
 				volume[b] = filled;
 				level[b] = s;
 			}
 			// Pass 2: a spill seeds the deepest reachable chamber, or joins the body already filling it.
 			// A receiver itself full at the boundary merges with its upstream body: both sit at the brim,
 			// so a common level below the boundary exists and the merged solve is exact.
-			for (let k = 0; k < spills.length; k += 3) {
-				const up = spills[k], excess = spills[k + 1], probe = spills[k + 2];
+			for (let k = 0; k < this.pendingCount; k++) {
+				const up = this.pendingBody[k], excess = this.pendingExcess[k], probe = this.pendingProbe[k];
+				const slot = this.spillSlot(this.seed[up]), tSpill = this.surfaceTemperature(up);
 				const cell = this.spillReceiver(this.seed[up], level[up], probe);
 				if (cell < 0) {
 					volume[up] += excess; // no downstream chamber exists; the excess stays in the body
@@ -195,6 +221,8 @@ class FreeSurface {
 				}
 				volume[target] = combined;
 				level[target] = lv;
+				this.spillSite[slot] = cell;
+				this.spillTemp[slot] = tSpill;
 			}
 			this.measureCapacities(n);
 			for (let b = 1; b <= n; b++) if (this.seed[b] >= 0 && volume[b] > this.capacity[b]) volume[b] = this.capacity[b];
@@ -211,7 +239,69 @@ class FreeSurface {
 				}
 			if (same) break;
 		}
+		this.carryHeat();
 		this.lastIters = Math.min(iters, RELABEL_MAX_ITERS);
+	}
+
+	/** Slot of the donor seeded at `donorCell` in this relabel's spill records; a donor keeps one slot. */
+	spillSlot(donorCell) {
+		if (this.donorStamp[donorCell] !== this.relabelStamp) {
+			this.donorStamp[donorCell] = this.relabelStamp;
+			this.donorSlot[donorCell] = this.spillCount;
+			this.spillSite[this.spillCount] = -1;
+			this.spillCount++;
+		}
+		return this.donorSlot[donorCell];
+	}
+
+	/** Temperature of the water that leaves body b over its crest: the share-weighted mean of its top wet row
+	 *  before the relabel. Water spills off the top of the pool, not from its mean. */
+	surfaceTemperature(b) {
+		const { N, W, body, heatOld } = this, T = this.temperature();
+		let top = N;
+		for (let y = 0; y < N; y++)
+			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++)
+				if (top === N && body[i] === b && heatOld[i] > WET_MIN) top = y;
+		if (top === N) return NaN;
+		let heat = 0, mass = 0;
+		for (let i = (top + 1) * W + 1, e = i + N; i < e; i++)
+			if (body[i] === b && heatOld[i] > WET_MIN) {
+				heat += T[i] * heatOld[i];
+				mass += heatOld[i];
+			}
+		return heat / mass;
+	}
+
+	/** Heat hand-over at the end of a relabel. Water that a cell gains arrives at the temperature of its body:
+	 *  the overflow temperature where a spill landed, else the body's mean before the relabel. Water a cell
+	 *  loses leaves at the cell's own temperature, so the water that stays keeps its heat. */
+	carryHeat() {
+		const { N, W, prevFrac, body, heatOld, heatSum, heatMass, siteTemp, siteSet } = this, T = this.temperature();
+		const n = this.bodies, stamp = ++this.siteStamp;
+		heatSum.fill(0, 0, n + 1);
+		heatMass.fill(0, 0, n + 1);
+		for (let y = 0; y < N; y++)
+			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+				const k = body[i];
+				if (k && heatOld[i] > WET_MIN) {
+					heatSum[k] += T[i] * heatOld[i];
+					heatMass[k] += heatOld[i];
+				}
+			}
+		for (let k = 0; k < this.spillCount; k++) {
+			const site = this.spillSite[k];
+			const b = site >= 0 ? body[site] : 0;
+			if (!b || !Number.isFinite(this.spillTemp[k])) continue;
+			siteTemp[b] = this.spillTemp[k];
+			siteSet[b] = stamp;
+		}
+		for (let y = 0; y < N; y++)
+			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+				const gain = prevFrac[i] - heatOld[i], k = body[i];
+				if (!k || gain <= 0) continue;
+				const tIn = siteSet[k] === stamp ? siteTemp[k] : heatMass[k] > 0 ? heatSum[k] / heatMass[k] : T[i];
+				T[i] = (T[i] * heatOld[i] + tIn * gain) / prevFrac[i];
+			}
 	}
 
 	/** Lock in the painted wet set: final components, merged volumes by seed containment, levels, shares.
