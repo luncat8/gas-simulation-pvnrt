@@ -109,8 +109,11 @@ class Water {
 		this.bodyIn = new Float32Array(this.W * this.W);
 		this.bodyOut = new Float32Array(this.W * this.W);
 		this.stack = new Int32Array(this.W * this.W);
-		// Free surface: one level per body. `wet` is shared with it; with the surface off every non-solid cell is wet.
+		// Free surfaces: levelSurface (one level per body) and fillSurface (volume fractions).
+		// labelObjects points `surfaces` and `wet` at the active one; off means the level surface full.
 		this.surfaces = new FreeSurface(N, this.W, this.fluid, this.solid, () => this.T);
+		this.levelSurface = this.surfaces;
+		this.fillSurface = new FractionalSurface(N, this.W, this.fluid, this.solid);
 		this.wet = this.surfaces.wet;
 		this.reset();
 	}
@@ -164,7 +167,7 @@ class Water {
 			}
 		}
 		// Objects do not move between ticks: only a new wall or a painted object needs a new label pass.
-		if (changed || objects !== this.bodyObjects || stamp !== this.bodyStamp || this.labelSurface !== Boolean(this.par.surface)) this.bodyDirty = true;
+		if (changed || objects !== this.bodyObjects || stamp !== this.bodyStamp || this.labelSurface !== (this.par.surface || false)) this.bodyDirty = true;
 		this.bodyObjects = objects;
 		this.bodyStamp = stamp;
 		// Painting, statistics and the probe read `wet`, so it has to follow the walls at once.
@@ -174,6 +177,10 @@ class Water {
 	/** Advance one fixed tick without allocating. */
 	step() {
 		this.markSolid();
+		if (this.par.surface === "fill") {
+			if (this.fillSurface.labelsDirty) this.fillSurface.refreshLabels();
+			this.fillSurface.capture();
+		}
 		this.closeFaces(this.u, 1);
 		this.closeFaces(this.v, this.W);
 		this.prepareDepletion();
@@ -203,6 +210,7 @@ class Water {
 			a = this.v;
 			this.v = this.v1;
 			this.v1 = a;
+			if (this.par.surface === "fill") this.fillSurface.transport(this.fillSurface.rawU, this.fillSurface.rawV, this.dt);
 			this.transportTemperature();
 			a = this.T;
 			this.T = this.T1;
@@ -249,9 +257,12 @@ class Water {
 	/** Objects and ambient depletion, each balanced inside the body of water it sits in.
 	 *  With a free surface the velocity flow (`q`) pairs source and sink inside one wet body, while the
 	 *  scalar rates (`qs`) follow the volume exchange: a source heats its cell toward `srcT` even when its
-	 *  body has no sink yet, because the level rise is the outflow. Dry cells take no part in either. */
+	 *  body has no sink yet, because the level rise is the outflow. Dry cells take no part in either.
+	 *  In fill mode the velocity flow is the scalar rate itself, paired or not: the explicit fill
+	 *  terms are the net injection, and the velocity divergence is what displaces water from a
+	 *  submerged source cell. */
 	prepareDepletion() {
-		const { N, W, type, solid, wet, par, q, qs, deplete, fluid, srcGroup, sinkGroup, srcSize, sinkSize, bodyIn, bodyOut, srcSeen, sinkSeen } = this, surf = par.surface, bodyOf = this.surfaces.body;
+		const { N, W, type, solid, wet, par, q, qs, deplete, fluid, srcGroup, sinkGroup, srcSize, sinkSize, bodyIn, bodyOut, srcSeen, sinkSeen } = this, surf = par.surface, fillMode = surf === "fill", bodyOf = this.surfaces.body;
 		q.fill(0);
 		qs.fill(0);
 		deplete.fill(0);
@@ -280,10 +291,10 @@ class Water {
 					const out = sinkGroup[i], into = srcGroup[i], b = bodyOf[i];
 					if (out) {
 						qs[i] -= scalar / sinkSize[out];
-						q[i] -= this.objectFlow(b, false) / sinkSize[out];
+						q[i] -= (fillMode ? scalar : this.objectFlow(b, false)) / sinkSize[out];
 					} else if (into) {
 						qs[i] += scalar / srcSize[into];
-						q[i] += this.objectFlow(b, true) / srcSize[into];
+						q[i] += (fillMode ? scalar : this.objectFlow(b, true)) / srcSize[into];
 					}
 				}
 		} else if (sinks > 0 && sources > 0)
@@ -332,9 +343,11 @@ class Water {
 	labelObjects(refill = false) {
 		this.bodyIn.fill(0);
 		this.bodyOut.fill(0);
+		this.surfaces = this.par.surface === "fill" ? this.fillSurface : this.levelSurface;
+		this.wet = this.surfaces.wet;
 		this.surfaces.capture();
-		this.surfaces.relabel(this.labelFluid(), this.par.surface && !refill);
-		this.labelSurface = Boolean(this.par.surface);
+		this.surfaces.relabel(this.labelFluid(), Boolean(this.par.surface) && !refill);
+		this.labelSurface = this.par.surface || false;
 		this.volume = this.mass = this.surfaces.totalVolume();
 		// A click is one group, so a single clicked cell pulls as hard as a scene block.
 		this.sinkCount = this.labelGroups(SINK, this.sinkGroup, this.sinkSize, this.bodyOut);
@@ -394,6 +407,7 @@ class Water {
 		this.volumeOut += surfaces.outflow;
 		this.sourceCurrent = surfaces.inflow / TICK;
 		this.sinkCurrent = surfaces.outflow / TICK;
+		if (this.par.surface === "fill") return;
 		if (this.sourceCount) this.creditSourceHeat();
 	}
 
@@ -543,7 +557,7 @@ class Water {
 	 * `gForce` scales the whole body force (hydrostatic and buoyant together); `buoyancy` scales only
 	 * the Boussinesq coefficient, i.e. how strongly temperature modulates the pull. */
 	forces() {
-		const { N, W, u, v, u1, v1, buoyT, fric, solid, wet, par, dt } = this, surf = par.surface;
+		const { N, W, u, v, u1, v1, buoyT, fric, solid, wet, par, dt } = this, surf = par.surface, fillMode = surf === "fill";
 		const nu = Math.min(Math.max(0, par.viscosity || 0), 0.2 / dt);
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const base = par.gravity ? (GRAVITY * 64 / N) * (par.gForce ?? 1) : 0;
@@ -564,7 +578,7 @@ class Water {
 					u[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
 				}
 				const b = i + W, c = v1[i];
-				if (y === N || solid[i] || solid[b] || (surf && (!wet[i] || !wet[b]))) v[i] = 0;
+				if (y === N || solid[i] || solid[b] || (surf && (fillMode ? !wet[i] && !wet[b] : !wet[i] || !wet[b]))) v[i] = 0;
 				else {
 					const left = x === 1 || solid[i - 1] || (surf && !wet[i - 1]) ? c : v1[i - 1];
 					const right = x === N || solid[i + 1] || (surf && !wet[i + 1]) ? c : v1[i + 1];
@@ -588,35 +602,58 @@ class Water {
 
 	/** Solve the symmetric pressure projection with a closed, no-through boundary. */
 	project() {
-		const { N, W, u, v, u1, v1, rhs, q, solid, wet, par } = this, surf = par.surface;
+		const { N, W, u, v, u1, v1, rhs, q, solid, wet, par } = this, surf = par.surface, fillMode = surf === "fill";
+		const fillSurface = fillMode ? this.fillSurface : null;
+		const domain = fillMode ? fillSurface.bulk : wet; // fill mode projects on bulk cells; thin surface cells are air to the pressure
 		let p = this.p, p1 = this.p1;
 		let sum = 0, count = 0;
+		if (fillMode) {
+			fillSurface.rhsSum.fill(0, 0, fillSurface.bodies + 1);
+			fillSurface.rhsCount.fill(0, 0, fillSurface.bodies + 1);
+		}
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i] || (surf && !wet[i])) {
+				if (solid[i] || (surf && !domain[i])) {
 					rhs[i] = 0;
 					continue;
 				}
 				const r = u[i] - u[i - 1] + v[i] - v[i - W] - q[i];
 				rhs[i] = r;
-				sum += r;
-				count++;
+				if (fillMode) {
+					const b = fillSurface.body[i];
+					if (b) { fillSurface.rhsSum[b] += r; fillSurface.rhsCount[b]++; }
+				} else {
+					sum += r;
+					count++;
+				}
 			}
-		const correction = (this.correction = count ? sum / count : 0);
-		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) rhs[i] -= correction;
+		const correction = (this.correction = !fillMode && count ? sum / count : 0);
+		if (fillMode) {
+			const { body, anchored, rhsSum, rhsCount } = fillSurface;
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					const b = body[i];
+					if (b && !anchored[b] && rhsCount[b] && domain[i]) rhs[i] -= rhsSum[b] / rhsCount[b];
+				}
+		} else
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) rhs[i] -= correction;
 		for (let k = 0; k < PRESSURE_ITERS; k++) {
 			for (let y = 1; y <= N; y++)
 				for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
-					if (solid[i] || (surf && !wet[i])) {
+					if (solid[i] || (surf && !domain[i])) {
 						p1[i] = 0;
 						continue;
 					}
 					let neighbours = 0, total = 0, active = 0;
-					if (x > 1 && !solid[i - 1] && (!surf || wet[i - 1])) { total += p[i - 1]; active++; }
-					if (x < N && !solid[i + 1] && (!surf || wet[i + 1])) { total += p[i + 1]; active++; }
-					if (y > 1 && !solid[i - W] && (!surf || wet[i - W])) { total += p[i - W]; active++; }
-					if (y < N && !solid[i + W] && (!surf || wet[i + W])) { total += p[i + W]; active++; }
+					if (x > 1 && !solid[i - 1] && (!surf || domain[i - 1])) { total += p[i - 1]; active++; }
+					else if (fillMode && x > 1 && !solid[i - 1]) active++;
+					if (x < N && !solid[i + 1] && (!surf || domain[i + 1])) { total += p[i + 1]; active++; }
+					else if (fillMode && x < N && !solid[i + 1]) active++;
+					if (y > 1 && !solid[i - W] && (!surf || domain[i - W])) { total += p[i - W]; active++; }
+					else if (fillMode && y > 1 && !solid[i - W]) active++;
+					if (y < N && !solid[i + W] && (!surf || domain[i + W])) { total += p[i + W]; active++; }
+					else if (fillMode && y < N && !solid[i + W]) active++;
 					neighbours = active;
 					p1[i] = neighbours ? (total - rhs[i]) / (neighbours + PRESSURE_REG) : 0;
 				}
@@ -627,17 +664,42 @@ class Water {
 		this.p = p;
 		this.p1 = p1;
 		const pressure = p;
-		let mean = 0, fluid = 0;
-		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) { mean += pressure[i]; fluid++; }
-		mean = fluid ? mean / fluid : 0;
-		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) pressure[i] -= mean;
+		if (fillMode) {
+			const { body, anchored, pSum, pCount } = fillSurface;
+			pSum.fill(0, 0, fillSurface.bodies + 1);
+			pCount.fill(0, 0, fillSurface.bodies + 1);
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) if (domain[i] && body[i]) { pSum[body[i]] += pressure[i]; pCount[body[i]]++; }
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					const b = body[i];
+					if (b && !anchored[b] && pCount[b] && domain[i]) pressure[i] -= pSum[b] / pCount[b];
+				}
+		} else {
+			let mean = 0, fluid = 0;
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) { mean += pressure[i]; fluid++; }
+			mean = fluid ? mean / fluid : 0;
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) pressure[i] -= mean;
+		}
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const right = i + 1, down = i + W;
-				u1[i] = x === N || solid[i] || solid[right] || (surf && (!wet[i] || !wet[right])) ? 0 : u[i] - (pressure[right] - pressure[i]);
-				v1[i] = y === N || solid[i] || solid[down] || (surf && (!wet[i] || !wet[down])) ? 0 : v[i] - (pressure[down] - pressure[i]);
+				if (fillMode) {
+					const fillArr = fillSurface.fill;
+					const openU = domain[i] && domain[right] ? Math.min(fillArr[i], fillArr[right]) : domain[i] ? fillArr[i] : domain[right] ? fillArr[right] : 0;
+					const openV = domain[i] && domain[down] ? Math.min(fillArr[i], fillArr[down]) : domain[i] ? fillArr[i] : domain[down] ? fillArr[down] : 0;
+					const rawU = x === N || solid[i] || solid[right] ? 0 : u[i] - (pressure[right] - pressure[i]);
+					const rawV = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);
+					fillSurface.rawU[i] = rawU;
+					fillSurface.rawV[i] = rawV;
+					u1[i] = rawU * openU;
+					v1[i] = rawV * (openV || (wet[i] && wet[down] ? fillArr[i] : 0));
+				} else {
+					u1[i] = x === N || solid[i] || solid[right] || (surf && (!wet[i] || !wet[right])) ? 0 : u[i] - (pressure[right] - pressure[i]);
+					v1[i] = y === N || solid[i] || solid[down] || (surf && (!wet[i] || !wet[down])) ? 0 : v[i] - (pressure[down] - pressure[i]);
+				}
 			}
 		this.closeFaces(u1, 1);
 		this.closeFaces(v1, W);
@@ -725,7 +787,7 @@ class Water {
 
 	/** Zero ghost faces and every face touching a wall or the closed outer edge. */
 	closeFaces(a, s) {
-		const { N, W, solid, wet, par } = this, surf = par.surface;
+		const { N, W, solid, wet, par } = this, surf = par.surface, fillMode = surf === "fill";
 		for (let k = 0; k < W; k++) {
 			a[k] = 0;
 			a[(N + 1) * W + k] = 0;
@@ -737,7 +799,7 @@ class Water {
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const edge = s === 1 ? x === N : y === N;
-				if (edge || solid[i] || solid[i + s] || (surf && (!wet[i] || !wet[i + s]))) a[i] = 0;
+				if (edge || solid[i] || solid[i + s] || (surf && (fillMode ? !wet[i] && !wet[i + s] : !wet[i] || !wet[i + s]))) a[i] = 0;
 			}
 	}
 

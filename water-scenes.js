@@ -15,7 +15,7 @@ const WATER_DEFAULTS = {
 	conduct: 0.1,
 	viscosity: 0.05,
 	sky: false,
-	surface: false, // a scene that has a free water level sets it; it never carries over
+	surface: false, // false | "level" | "fill": a scene that has a free water level sets it; it never carries over
 };
 
 const WATER_SCENES = {
@@ -76,7 +76,7 @@ const WATER_SCENES = {
 			for (let y = 54 * s; y < 63 * s; y++) fric.fill(MAZE_WALL, (y + 1) * W + 32 * s + 1, (y + 1) * W + 33 * s + 1);
 			const left = (40 * s + 1) * W + 16 * s + 1, right = (40 * s + 1) * W + 48 * s + 1;
 			// Left filled to two thirds of the chamber height, right empty: the barrier opening shows the levels meet.
-			return { par: { surface: true, gravity: true, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
+			return { par: { surface: "fill", gravity: true, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
 		},
 	},
 	tank: {
@@ -98,7 +98,7 @@ const WATER_SCENES = {
 			block(g, 0.75, 0.75, 2, SINK);
 			const left = (Math.round(0.75 * N) + 1) * W + Math.round(0.25 * N) + 1;
 			const right = (Math.round(0.75 * N) + 1) * W + Math.round(0.75 * N) + 1;
-			return { par: { surface: true, gravity: true, depletion: 0, srcT: 500 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
+			return { par: { surface: "level", gravity: true, depletion: 0, srcT: 500 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
 		},
 	},
 };

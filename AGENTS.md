@@ -59,7 +59,8 @@ getObj().data().action()
 	scene-maps.js — owns seeded noise, map helpers, the room and vertical-cell builders and the maze generator shared by both scene builders. edit for noise params, map helpers, vertical strips, maze.
 	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
 	water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and water constants.
-	surface.js — owns the free water surface: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
+	surface.js — owns the free water surface in "level" mode: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
+	water-fill.js — owns the free water surface in "fill" mode: per-cell fill transported by face velocities, wet-body labels, explicit source/sink/drain fill terms. edit for fill transport, eps, Dirichlet air boundary.
 	scenes.js — owns gas defaults and the noise/flat/vertical/maze/house scenes. edit for gas scene parameters.
 	water-scenes.js — owns liquid defaults and the noise/flat/vertical/maze scenes. edit for liquid scene parameters and route fixtures.
 	run.js — owns the running simulation of a page and its solver modes (the gas|liquid switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.

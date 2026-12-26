@@ -22,7 +22,7 @@ const TARGETS = {
 	},
 	water: {
 		dir: ".",
-		files: ["constants.js", "surface.js", "water.js", "scene-maps.js", "water-scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
+		files: ["constants.js", "surface.js", "water-fill.js", "water.js", "scene-maps.js", "water-scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
 		exports: "({ Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, AIR, AIR_COLOR, WALL_COLOR, GRAVITY, VERTICAL_FRICTION, VERTICAL_HEATER, VERTICAL_COOLER, BRUSH, WALL, MIN_FRICTION, MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, DEFAULTS: WATER_DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES: WATER_SCENES, loadScene: loadWaterScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter })",
 	},
 };

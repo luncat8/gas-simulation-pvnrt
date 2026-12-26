@@ -561,18 +561,18 @@ describe("U-tube scene", () => {
 	it("starts with a partial left level and an empty right chamber, then one level after the barrier opens", () => {
 		const g = new Water(64, { ...DEFAULTS });
 		loadScene(g, "utube");
-		assert.equal(g.par.surface, true);
+		assert.equal(g.par.surface, "fill");
 		const left = index(g, 16, 40), right = index(g, 48, 40);
 		assert.ok(g.wet[index(g, 16, 30)] && !g.wet[index(g, 16, 20)], "left level at row 22");
 		assert.equal(g.submerged(right), 0);
 		const before = g.volume;
 		run(g, 120);
-		assert.ok(Math.abs(g.volume - before) < 1e-6, `volume ${before} -> ${g.volume}`);
+		assert.ok(Math.abs(g.volume - before) < 1e-3, `volume ${before} -> ${g.volume}`);
 		assert.notEqual(g.fluid[left], g.fluid[right]);
 		for (let y = 0; y < 64; y++) g.fric[index(g, 32, y)] = 0;
 		g.markSolid();
 		assert.equal(g.fluid[left], g.fluid[right]);
-		assert.ok(Math.abs(g.volume - before) < 1e-6);
+		assert.ok(Math.abs(g.volume - before) < 1e-3);
 		assert.ok(finite(g));
 	});
 });
@@ -581,7 +581,7 @@ describe("Tank scene (0.6.3 water components)", () => {
 	it("starts with separate chambers below a half-height divider, then overflows from source chamber to sink chamber", () => {
 		const g = new Water(16, { ...DEFAULTS });
 		loadScene(g, "tank");
-		assert.equal(g.par.surface, true);
+		assert.equal(g.par.surface, "level");
 		const left = index(g, 4, 14), right = index(g, 12, 14);
 		assert.ok(g.wet[left], "left chamber starts with water");
 		assert.equal(g.wet[right], 0, "right chamber starts empty");
@@ -671,4 +671,96 @@ describe("Overflow heat (surface relabel hand-over)", () => {
 		for (const i of sink) assert.ok(Math.abs(g.T[i] - 370) < 1e-9, `sink cell at the crest temperature 370, got ${g.T[i]}`);
 	});
 
+});
+
+describe("fractional fill surface (0.6.1)", () => {
+	const fillWorld = (N = 16, par = {}) => world(N, { surface: "fill", gravity: true, depletion: 0, ...par });
+	const fillSum = (g) => {
+		let sum = 0, lo = Infinity, hi = -Infinity;
+		for (const i of cells(g)) {
+			if (g.solid[i]) continue;
+			const f = g.fillSurface.fill[i];
+			sum += f;
+			lo = Math.min(lo, f);
+			hi = Math.max(hi, f);
+		}
+		return { sum, lo, hi };
+	};
+	const colSum = (g, x) => {
+		let sum = 0;
+		for (let y = 0; y < g.N; y++) { const i = index(g, x, y); if (!g.solid[i]) sum += g.fillSurface.fill[i]; }
+		return sum;
+	};
+
+	it("keeps a still closed tank's volume and bounds for 60 s", () => {
+		const g = fillWorld();
+		g.setLevel(index(g, 0, 0), 6);
+		run(g, 3600);
+		const { sum, lo, hi } = fillSum(g);
+		assert.ok(Math.abs(sum - 160) < 0.16, `volume drift ${sum}`);
+		assert.ok(lo >= -1e-3 && hi <= 1 + 1e-3, `fill range ${lo}..${hi}`);
+		assert.ok(g.sMax < 0.05, `still surface moves at ${g.sMax}`);
+		assert.ok(Math.abs(colSum(g, 5) - 10) < 0.16, `column holds its 10 cells: ${colSum(g, 5)}`);
+		assert.ok(g.fillSurface.fill[index(g, 5, 6)] > 0.75, "row below the level is mostly full");
+		assert.ok(g.fillSurface.fill[index(g, 5, 5)] < 0.5, "row above the level is at most residue");
+		assert.ok(finite(g));
+	});
+
+	it("paints partial cells blended with air, full cells at full colour", () => {
+		const g = fillWorld();
+		g.setLevel(index(g, 0, 0), 7.5);
+		const pixels = new Uint32Array(16 * 16), extent = { min: 0, max: 0 };
+		paintField("temperature", g, { lo: 299, hi: 301 }, pixels, extent);
+		assert.equal(pixels[6 * 16 + 3], AIR_COLOR, "dry row is air");
+		assert.notEqual(pixels[7 * 16 + 3], AIR_COLOR, "half-full row is not air");
+		assert.notEqual(pixels[7 * 16 + 3], pixels[8 * 16 + 3], "half-full row blends toward air");
+	});
+
+	it("solves a sealed fully wet body without gaining volume", () => {
+		const g = fillWorld();
+		run(g, 600);
+		assert.ok(Math.abs(fillSum(g).sum - 256) < 0.256, `volume ${fillSum(g).sum}`);
+		assert.ok(g.sMax < 0.05, `sMax ${g.sMax}`);
+		assert.ok(finite(g));
+	});
+
+	it("raises the level at the accepted source rate and lowers it at the sink rate", () => {
+		const up = fillWorld(16, { sinkSource: 6 });
+		up.setLevel(index(up, 0, 0), 8);
+		up.type[index(up, 3, 12)] = SOURCE;
+		up.markSolid();
+		run(up, 60);
+		const before = fillSum(up).sum;
+		run(up, 60);
+		assert.ok(Math.abs(fillSum(up).sum - before - 6) < 0.05, `source gain ${fillSum(up).sum - before}`);
+		assert.ok(Math.abs(up.sourceCurrent - 6) < 1e-9, `sourceCurrent ${up.sourceCurrent}`);
+		const down = fillWorld(16, { sinkSource: 6 });
+		down.setLevel(index(down, 0, 0), 8);
+		down.type[index(down, 3, 12)] = SINK;
+		down.markSolid();
+		run(down, 60);
+		assert.ok(Math.abs(fillSum(down).sum - 122) < 1e-3, `sink volume ${fillSum(down).sum}`);
+		assert.ok(Math.abs(down.sinkCurrent - 6) < 1e-9, `sinkCurrent ${down.sinkCurrent}`);
+	});
+
+	it("equalises the U-tube through the channel, not instantly", () => {
+		const g = new Water(64, { ...DEFAULTS });
+		loadScene(g, "utube");
+		assert.equal(colSum(g, 48), 0, "right chamber starts empty");
+		run(g, 120);
+		const volume = fillSum(g).sum;
+		for (let y = 0; y < 64; y++) g.fric[index(g, 32, y)] = 0;
+		g.markSolid();
+		assert.equal(g.submerged(index(g, 48, 60)), 0, "right chamber still dry the tick the barrier opens");
+		run(g, 60);
+		assert.ok(colSum(g, 48) < 1, `right column after 1 s: ${colSum(g, 48)}`);
+		let equalised = false;
+		for (let t = 0; t < 3600 && !equalised; t++) {
+			g.step();
+			equalised = Math.abs(colSum(g, 48) - colSum(g, 16)) <= 2;
+		}
+		assert.ok(equalised, "fill-weighted levels meet within 2 cells");
+		assert.ok(Math.abs(fillSum(g).sum - volume) < 0.5, `volume ${volume} -> ${fillSum(g).sum}`);
+		assert.ok(finite(g));
+	});
 });

@@ -101,6 +101,12 @@ class ColorRange {
 const WALL_COLOR = 0xff322d2b; // neutral grey, as ABGR: not a data colour
 // Cells above a water level: air in every liquid view, so the surface reads as a line.
 const AIR_COLOR = pack(91, 100, 112);
+// Fill mode paints a partial cell as water over air in proportion to its fill, so a thin surface
+// layer reads as a film at the surface it belongs to, not as a second hard surface above it.
+const blendAir = (color, f) => f >= 1 ? color : pack(
+	Math.round((AIR_COLOR & 255) * (1 - f) + (color & 255) * f),
+	Math.round(((AIR_COLOR >> 8) & 255) * (1 - f) + ((color >> 8) & 255) * f),
+	Math.round(((AIR_COLOR >> 16) & 255) * (1 - f) + ((color >> 16) & 255) * f));
 
 // Which cells count for the extent.
 const ALL = 0;
@@ -119,6 +125,7 @@ function paintField(mode, g, range, px, seen) {
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
 	const { N, W, type, solid, wet } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
+	const fillArr = g.par.surface === "fill" ? g.fillSurface.fill : null;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -131,7 +138,8 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 				continue;
 			}
 			const v = a[i] * scale, t = (v - lo) * k;
-			px[o++] = lut[t > 0 ? (t < top ? t | 0 : top) : 0];
+			const color = lut[t > 0 ? (t < top ? t | 0 : top) : 0];
+			px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
 			if (only === ALL || (only === FREE ? type[i] === 0 : g.liquid || n[i] > OCCUPIED)) {
 				if (v < min) min = v;
 				if (v > max) max = v;
@@ -143,6 +151,7 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 
 function paintSpeed(g, hi, px, seen) {
 	const { N, W, u, v, solid, wet } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
+	const fillArr = g.par.surface === "fill" ? g.fillSurface.fill : null;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -155,7 +164,8 @@ function paintSpeed(g, hi, px, seen) {
 				continue;
 			}
 			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = Math.sqrt(a * a + b * b), t = k * s;
-			px[o++] = lut[t < top ? t | 0 : top];
+			const color = lut[t < top ? t | 0 : top];
+			px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
 			if (g.liquid || n[i] > OCCUPIED) {
 				if (s < min) min = s;
 				if (s > max) max = s;
@@ -168,6 +178,7 @@ function paintSpeed(g, hi, px, seen) {
 /** Hue is the heading: 0 = right, 90 = up, 180 = left, 270 = down. Below 5% of top speed it fades to black. */
 function paintDirection(g, hi, px) {
 	const { N, W, u, v, solid, wet } = g, lut = TABLES.direction;
+	const fillArr = g.par.surface === "fill" ? g.fillSurface.fill : null;
 	const turn = HUES / (2 * Math.PI), top = SHADES - 1, k = (0.5 * top) / (0.05 * hi);
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -181,7 +192,8 @@ function paintDirection(g, hi, px) {
 			}
 			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = k * Math.sqrt(a * a + b * b);
 			const hue = Math.round(Math.atan2(-b, a) * turn) & (HUES - 1);
-			px[o++] = lut[(s < top ? s | 0 : top) * HUES + hue];
+			const color = lut[(s < top ? s | 0 : top) * HUES + hue];
+		px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
 		}
 }
 
