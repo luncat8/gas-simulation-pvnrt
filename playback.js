@@ -18,6 +18,8 @@ function setupPlayback() {
 			sceneGroup.appendChild(btn);
 			return { id, btn };
 		});
+		// The buttons are new elements; re-apply the highlight so the current scene stays marked.
+		run.emit("change");
 	};
 	buildScenes();
 	run.on("mode", buildScenes);

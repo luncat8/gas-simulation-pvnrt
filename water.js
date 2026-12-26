@@ -11,6 +11,10 @@ const MAX_SPEED = 30;
 const PRESSURE_ITERS = 16;
 const PRESSURE_REG = 1e-4;
 const GRAVITY = 10; // cells/s^2 at the 64 grid of gravity on the v faces, scaled by 64 / N. The projection settles it into a depth pressure
+// Boussinesq coefficient: how strongly temperature modulates the body force. Hot cells (T > T0) get
+// less downward pull and rise; cold cells sink. With a uniform T the term vanishes and the projection
+// still holds a still tank, so buoyancy only drives motion when temperature varies in space.
+const BETA = 0.15;
 const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
 const MAX_FLOW = 40;
@@ -41,6 +45,7 @@ class Water {
 	volume0 = 0;
 	volumeIn = 0;
 	volumeOut = 0;
+	buoyRef = T0; // mean fluid temperature, the reference the Boussinesq buoyancy deviates from
 	// Aliases keep the shared run/status code from needing a second state model.
 	mass = 0;
 	mass0 = 0;
@@ -76,6 +81,11 @@ class Water {
 		this.solid = new Uint8Array(this.W * this.W);
 		this.drained = f();
 		this.drainedT = f();
+		// Temperature snapshot for Boussinesq buoyancy: frozen at the start of each tick so the buoyancy
+		// responds to real, persistent gradients but not to the T perturbations the current tick's velocity
+		// advects — without this lag the feedback loop (velocity → T advection → buoyancy → velocity)
+		// amplifies numerical noise in an isothermal box into spurious convection.
+		this.buoyT = f();
 		// Object grouping scratch: sized once so a tick never allocates.
 		this.fluid = new Int32Array(this.W * this.W);
 		this.srcGroup = new Int32Array(this.W * this.W);
@@ -99,12 +109,14 @@ class Water {
 		if (T === undefined) T = P;
 		this.T.fill(T);
 		this.T1.fill(T);
+		this.buoyT.fill(T);
 		for (const a of [this.p, this.p1, this.u, this.v, this.u1, this.v1, this.fx, this.fy, this.rhs, this.deplete, this.q, this.drained, this.drainedT]) a.fill(0);
 		for (let i = 0; i < this.ground.length; i++) if (!this.held[i]) this.ground[i] = T;
 		this.markSolid();
 		this.measureGround();
 		this.pMin = this.pMax = this.pMean = this.pDev = 0;
 		this.tMin = this.tMax = this.tMean = T;
+		this.buoyRef = T;
 		this.sMax = this.divMax = this.sourceCurrent = this.sinkCurrent = this.correction = this.time = 0;
 		this.sub = 0;
 		this.dt = 0;
@@ -149,6 +161,15 @@ class Water {
 		this.closeFaces(this.v, this.W);
 		this.prepareDepletion();
 		this.warmGround();
+		// Snapshot the temperature for Boussinesq buoyancy and compute its mean. The snapshot is frozen
+		// for the whole tick, so buoyancy responds to real, persistent gradients but not to the T
+		// perturbations this tick's velocity advects — breaking the feedback loop that would otherwise
+		// amplify numerical noise in an isothermal box into spurious convection.
+		const { buoyT } = this;
+		let sum = 0, count = 0;
+		for (let y = 1; y <= this.N; y++)
+			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!this.solid[i]) { buoyT[i] = this.T[i]; sum += this.T[i]; count++; }
+		this.buoyRef = count ? sum / count : T0;
 		const diffusion = Math.max(this.par.viscosity || 0, this.par.conduct || 0);
 		let longest = Water.CFL / Math.max(this.sMax, 0.001);
 		if (diffusion > 0) longest = Math.min(longest, 0.2 / diffusion);
@@ -370,12 +391,17 @@ class Water {
 	}
 
 	/** Implicit drag/pump and explicit viscosity on the predicted snapshot. Gravity pulls the v faces
-	 * down; the projection then holds it as a pressure that grows with depth and the tank stays still. */
+	 * down; the projection then holds the uniform part as a pressure that grows with depth. The
+	 * temperature-dependent part is Boussinesq buoyancy: hot cells get less downward pull and rise,
+	 * cold cells sink, so a warmed-from-below box convects instead of sitting still. The buoyancy is
+	 * relative to the domain mean, so a uniform temperature field (at any level) produces no buoyancy
+	 * perturbation and the projection keeps the tank still — only a real spatial gradient drives flow. */
 	forces() {
-		const { N, W, u, v, u1, v1, fric, solid, par, dt } = this;
+		const { N, W, u, v, u1, v1, buoyT, fric, solid, par, dt } = this;
 		const nu = Math.min(Math.max(0, par.viscosity || 0), 0.2 / dt);
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
-		const body = par.gravity ? (GRAVITY * 64) / N : 0;
+		const base = par.gravity ? (GRAVITY * 64) / N : 0;
+		const ref = this.buoyRef;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const j = i + 1, a = u1[i];
@@ -398,7 +424,10 @@ class Water {
 					const up = y === 1 || solid[i - W] ? c : v1[i - W];
 					const down = y === N - 1 || solid[b + W] ? c : v1[b + W];
 					const k = kf * (fric[i] + fric[b]), drag = DRAG + k;
-					let next = (c + dt * nu * (left + right + up + down - 4 * c) + dt * body) / (1 + dt * Math.max(0, drag));
+					// Boussinesq body force: the uniform part is the hydrostatic pull the projection
+					// balances; the deviation from the mean temperature is the buoyancy that drives convection.
+					const buo = base * (1 - BETA * (buoyT[i] - ref) / T0);
+					let next = (c + dt * nu * (left + right + up + down - 4 * c) + dt * buo) / (1 + dt * Math.max(0, drag));
 					if (k < 0) next += dt * -k * c * Math.max(0, 1 - (c * c) / (BOOST * BOOST));
 					v[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
 				}

@@ -253,18 +253,20 @@ describe("gravity", () => {
 		assert.ok(finite(g));
 	});
 
-	it("loads the vertical scene with gravity on and settles into its depth pressure", () => {
-		const g = world(64);
+	it("loads the vertical scene with gravity on and convects from its heated floor", () => {
+		const g = new Water(64, { ...DEFAULTS });
 		loadScene(g, "vertical");
 		assert.equal(g.par.gravity, true);
 		assert.equal(g.par.depletion, 0);
 		const volume = (run(g, 1), g.volume); // statistics refreshes it: settle counts the scene walls as fluid
-		run(g, 1199);
+		run(g, 3599);
 		const floor = total(g, g.T, cells(g).filter((i) => { const y = Math.floor(i / g.W) - 1; return y >= 56 && y <= 62; })) / 500;
 		const ceiling = total(g, g.T, cells(g).filter((i) => { const y = Math.floor(i / g.W) - 1; return y >= 1 && y <= 7; })) / 500;
 		assert.ok(g.p[index(g, 32, 61)] > g.p[index(g, 32, 2)], "pressure grows downward");
-		assert.ok(g.sMax < 0.1, `speed ${g.sMax}`);
-		assert.ok(floor > ceiling, `floor ${floor} ceiling ${ceiling}`);
+		// Boussinesq buoyancy drives convection: the liquid is in motion and the heated floor
+		// stays hotter than the cooled ceiling through circulation, not just conduction.
+		assert.ok(g.sMax > 0.1, `speed ${g.sMax}`);
+		assert.ok(floor > ceiling + 20, `floor ${floor} ceiling ${ceiling}`);
 		assert.ok(finite(g));
 		assert.equal(g.volume, volume);
 		assert.equal(g.volumeIn + g.volumeOut, 0);

@@ -41,8 +41,8 @@ const WATER_SCENES = {
 	},
 	vertical: {
 		label: "Vertical",
-		// The same cell as the gas scene, but temperature is passive in liquid: gravity only shows as a
-		// pressure growing with depth while the tank holds still. The strip warms the bottom regardless.
+		// The same cell as the gas scene: a warmed-from-below, cooled-from-above box. Boussinesq
+		// buoyancy makes the hot bottom rise and the cold top sink, so the liquid convects like the gas.
 		build(g) {
 			verticalCell(g);
 			return { par: { gravity: true, depletion: 0 }, pin: [0.5, 0.5] };
@@ -67,7 +67,11 @@ const WATER_SCENES = {
 
 function loadWaterScene(g, id) {
 	g.reset();
-	g.par = { ...WATER_DEFAULTS, momentum: g.par.momentum, gravity: g.par.gravity };
+	// A choice of solver: keep every parameter this mode defines, so switching Gas | Liquid only
+	// swaps the solver instead of resetting shared settings.
+	const prev = g.par;
+	g.par = { ...WATER_DEFAULTS };
+	for (const k in prev) if (k in WATER_DEFAULTS) g.par[k] = prev[k];
 	const setup = WATER_SCENES[id].build(g);
 	Object.assign(g.par, setup.par);
 	g.markSolid();

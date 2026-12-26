@@ -231,11 +231,14 @@ describe("momentum off", () => {
 		assert.ok(ripple(g, cells(g).filter((i) => !g.type[i]), 60) < 0.001);
 	});
 
-	it("stays chosen when a scene is loaded, while other settings reset", () => {
+	it("keeps the user's settings when a scene is loaded, only solver-choice keys carry", () => {
 		const { g } = scene("flat", false);
 		g.par.srcP = 5;
 		loadScene(g, "noise");
-		assert.deepEqual(g.par, { ...DEFAULTS, momentum: false });
+		// Loading a scene rebuilds par from defaults but carries every key this mode defines, so the
+		// user's srcP survives; only mode-exclusive keys reset. Switching solver does the same.
+		assert.equal(g.par.srcP, 5);
+		assert.equal(g.par.momentum, false);
 	});
 });
 
