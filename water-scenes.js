@@ -81,16 +81,17 @@ const WATER_SCENES = {
 	},
 	tank: {
 		label: "Tank",
-		// Divider from bottom to half height (row 32): source in left chamber, sink in right chamber.
-		// Left starts just below the divider top so water overflows into the right chamber soon after start.
+		// Divider from the floor to half height (row 32), source in the left chamber and sink low in the right one.
+		// The left chamber starts a row under the divider top, so it overflows into the sink chamber within a few
+		// seconds; the two then hold one level until the sink has drained them apart again.
 		build(g) {
 			const { N, W, type } = g, s = N / 64;
 			room(g, 0, 0, 63, 63);
 			for (let y = 32 * s; y < 63 * s; y++) type.fill(SOLID, (y + 1) * W + 32 * s + 1, (y + 1) * W + 33 * s + 1);
-			block(g, 0.25, 0.75, 2, SOURCE);
-			block(g, 0.75, 0.75, 2, SINK);
+			block(g, 0.25, 0.8, 2, SOURCE);
+			block(g, 0.75, 0.85, 2, SINK);
 			const left = (50 * s + 1) * W + 16 * s + 1, right = (50 * s + 1) * W + 48 * s + 1;
-			return { par: { surface: true, gravity: true, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 36 * s], [right, N]] };
+			return { par: { surface: true, gravity: true, depletion: 0, sinkSource: 24 }, pin: [0.25, 0.6], levels: [[left, 34 * s], [right, N]] };
 		},
 	},
 };

@@ -420,13 +420,18 @@ describe("water editing", () => {
 
 describe("free surface", () => {
 	const surfaceWorld = (N = 16, par = {}) => world(N, { surface: true, depletion: 0, ...par });
-	const bodyOf = (g, x, y) => g.fluid[index(g, x, y)];
+	const bodyOf = (g, x, y) => g.surfaces.body[index(g, x, y)];
 	const wetRows = (g) => {
 		const rows = new Set();
 		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) if (g.wet[index(g, x, y)]) rows.add(y);
 		return [...rows].sort((a, b) => a - b);
 	};
 	const wetCount = (g) => cells(g).filter((i) => g.wet[i]).length;
+	const liveBodies = (g) => {
+		let n = 0;
+		for (let b = 1; b <= g.surfaces.bodies; b++) if (g.surfaces.alive[b]) n++;
+		return n;
+	};
 	const wall = (g, x, y0, y1) => { for (let y = y0; y < y1; y++) g.type[index(g, x, y)] = SOLID; g.markSolid(); };
 
 	it("puts a level at the volume of a closed tank, cell by cell", () => {
@@ -442,8 +447,8 @@ describe("free surface", () => {
 	it("gives a fractional level from a fractional volume", () => {
 		const g = surfaceWorld();
 		g.setLevel(index(g, 0, 0), 8);
-		g.surfaces.place(bodyOf(g, 0, 0), 8 * 16 + 8);
-		assert.ok(Math.abs(g.surfaces.level[bodyOf(g, 0, 0)] - 7.5) < 1e-12);
+		g.surfaces.place(bodyOf(g, 0, 15), 8 * 16 + 8);
+		assert.ok(Math.abs(g.surfaces.level[bodyOf(g, 0, 15)] - 7.5) < 1e-12);
 		assert.ok(Math.abs(g.submerged(index(g, 5, 7)) - 0.5) < 1e-12);
 		assert.equal(g.submerged(index(g, 5, 6)), 0);
 	});
@@ -469,11 +474,21 @@ describe("free surface", () => {
 		assert.ok(Math.abs(up.sourceCurrent - 6) < 1e-9 && up.sinkCurrent === 0);
 		const down = surfaceWorld(16, { sinkSource: 6 });
 		down.setLevel(index(down, 0, 0), 8);
-		down.type[index(down, 3, 3)] = SINK;
+		down.type[index(down, 3, 12)] = SINK;
 		down.markSolid();
 		run(down, 60);
 		assert.ok(Math.abs(down.volume - (128 - 6)) < 1e-9, `volume ${down.volume}`);
 		assert.ok(Math.abs(down.sinkCurrent - 6) < 1e-9 && down.sourceCurrent === 0);
+	});
+
+	it("drains nothing through a sink that sits in the air", () => {
+		const g = surfaceWorld(16, { sinkSource: 6 });
+		g.setLevel(index(g, 0, 0), 8);
+		g.type[index(g, 3, 3)] = SINK;
+		g.markSolid();
+		run(g, 60);
+		assert.ok(Math.abs(g.volume - 128) < 1e-9, `volume ${g.volume}`);
+		assert.equal(g.volumeOut, 0);
 	});
 
 	it("keeps a body flat when its own source and sink balance", () => {
@@ -523,6 +538,35 @@ describe("free surface", () => {
 		const levelLeft = g.surfaces.level[left], levelRight = g.surfaces.level[right];
 		assert.ok(Math.abs(levelLeft - levelRight) < 1e-9, `levels ${levelLeft} ${levelRight}`);
 		assert.ok(levelLeft < 8, "the remaining water rises");
+	});
+
+	it("keeps a chamber that meets the water only above the surface at its own level", () => {
+		const g = surfaceWorld();
+		wall(g, 8, 8, 16);
+		g.setLevel(index(g, 2, 0), 12);
+		assert.equal(g.wet[index(g, 2, 14)], 1);
+		assert.equal(g.wet[index(g, 12, 14)], 0, "the far chamber stays dry below the join");
+		assert.equal(liveBodies(g), 1);
+		g.setLevel(index(g, 2, 0), 6);
+		assert.equal(g.wet[index(g, 12, 14)], 1, "over the join the chambers hold one level");
+		assert.equal(liveBodies(g), 1);
+		assert.ok(Math.abs(g.submerged(index(g, 2, 6)) - 1) < 1e-9);
+		assert.ok(Math.abs(g.submerged(index(g, 12, 6)) - 1) < 1e-9);
+	});
+
+	it("splits into two levels when a body drains below the join", () => {
+		const g = surfaceWorld(16, { sinkSource: 30 });
+		wall(g, 8, 8, 16);
+		g.setLevel(index(g, 2, 0), 5);
+		assert.equal(liveBodies(g), 1);
+		const start = g.volume;
+		g.type[index(g, 3, 14)] = SINK;
+		g.markSolid();
+		run(g, 120);
+		assert.equal(liveBodies(g), 2, "the chambers are apart again");
+		const left = g.surfaces.level[bodyOf(g, 2, 14)], right = g.surfaces.level[bodyOf(g, 12, 14)];
+		assert.ok(Math.abs(left - right) > 1e-6, `each chamber holds its own level: ${left} and ${right}`);
+		assert.ok(Math.abs(g.volume - (start + g.volumeIn - g.volumeOut)) < 1e-6, `balance ${g.volume}`);
 	});
 
 	it("equalises two bodies when the barrier between them is removed", () => {
@@ -592,9 +636,15 @@ describe("Tank scene (0.6.3 water components)", () => {
 		assert.ok(g.volume > startVol, "volume rises from source");
 		assert.equal(g.wet[right], 0, "right chamber still dry before overflow");
 		assert.equal(g.volumeOut, 0, "sink has not drained before overflow");
-		// Run until water overflows past the divider top (row 32) into the right chamber.
-		run(g, 1200);
-		assert.ok(g.wet[right], "water overflows into the sink chamber");
+		// The source chamber rises alone until it passes the divider top and spills over it.
+		let overflow = -1;
+		for (let k = 0; k < 600 && overflow < 0; k++) {
+			g.step();
+			if (g.wet[right]) overflow = k;
+		}
+		assert.ok(overflow >= 0, "water overflows into the sink chamber");
+		assert.ok(overflow < 300, `overflow within five seconds of the start, took ${overflow} ticks`);
+		run(g, 5);
 		assert.ok(g.volumeOut > 0, "sink drains after overflow");
 		assert.ok(Math.abs(g.volume - (startVol + g.volumeIn - g.volumeOut)) < 1e-6, `volume balance ${g.volume}`);
 		assert.ok(finite(g));

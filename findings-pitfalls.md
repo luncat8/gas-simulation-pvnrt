@@ -34,6 +34,14 @@
 - Except `vertical_*_state_hash`: those in `experiments/logs/*.log` do not reproduce at the commit that ships them, verified with the solver files untouched (gas vertical 256, water vertical 64 and 256 differ; every other hash matches root and water). Renew the baselines before trusting those four.
 - Water `volume0` counts scene walls: `settle()` snapshots it before the scene builder adds them. Compare volume against a post-step capture, not `volume0`.
 
+## Water surface
+
+- A level per region, re-derived from the water each pass, oscillates at a spill: the water climbed over a divider, the source chamber emptied, the wet sets never matched, 8 passes of popping. A footprint that only grows within a tick, re-derived on merge or split, settles in one.
+- A body seeded at a default level floods its whole cavity on the first scan: seed the deepest row + 1, or an empty footprint levels to the bottom of the map.
+- The level loop must exit only when the level is unchanged *and* nothing was claimed. Exiting once the level is above the footprint's lowest row left claimed cells from the jumped level.
+- Labeling bodies through `this.claim(b, x, y)` per cell and the same call per claimed cell in `scan` cost 5.0 ms and 6.1 ms against 1.3 and 3.7 ms with the box updated inline, at 256.
+- A body's box must come from the cells it owns, not from a walk of the cavity: claiming the first body's box from a seed merged both tank chambers through the divider gap (`box 0 63 0 63`).
+
 ## Page
 
 - `pointer.activate()` was called only at boot (`main.js`, `build.js`), so the active canvas, its outline and the "Active canvas" tracers never followed the user. When a state never changes, grep the setter's call sites before debugging the state.
