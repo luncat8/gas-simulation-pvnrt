@@ -19,6 +19,11 @@ function setupHeader() {
 	const gravityCheck = $("opt-gravity");
 	const gravityRow = $("gravity-row");
 	const skyRow = $("sky-row");
+	const forceRow = $("force-row");
+	const gforceSlider = $("opt-gforce");
+	const gforceText = $("opt-gforce-text");
+	const buoyancySlider = $("opt-buoyancy");
+	const buoyancyText = $("opt-buoyancy-text");
 
 	const gridBtns = GRIDS.map((n) => {
 		const btn = makeButton(`${n} × ${n}`, () => run.load(run.scene, n));
@@ -37,6 +42,8 @@ function setupHeader() {
 
 	momentumCheck.addEventListener("change", () => run.set({ momentum: momentumCheck.checked }));
 	gravityCheck.addEventListener("change", () => run.set({ gravity: gravityCheck.checked }));
+	gforceSlider.addEventListener("input", () => run.set({ gForce: gforceSlider.valueAsNumber }));
+	buoyancySlider.addEventListener("input", () => run.set({ buoyancy: buoyancySlider.valueAsNumber }));
 
 	const sync = () => {
 		const { N } = run.gas;
@@ -47,6 +54,13 @@ function setupHeader() {
 		gravityCheck.checked = Boolean(run.gas.par.gravity);
 		if (gravityRow) gravityRow.title = GRAVITY_TITLE[run.mode] ?? "";
 		if (skyRow) skyRow.hidden = Boolean(run.gas.liquid);
+		const gForce = run.gas.par.gForce ?? 1, buoyancy = run.gas.par.buoyancy ?? 1;
+		gforceSlider.value = String(gForce);
+		setText(gforceText, `×${gForce.toFixed(2)}`);
+		buoyancySlider.value = String(buoyancy);
+		setText(buoyancyText, `×${buoyancy.toFixed(2)}`);
+		// The force sliders drive the liquid's Boussinesq buoyancy; the ideal-gas solver has no such term.
+		if (forceRow) forceRow.hidden = !Boolean(run.gas.liquid);
 	};
 
 	sync();

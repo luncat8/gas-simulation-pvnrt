@@ -21,6 +21,7 @@ const MAX_FLOW = 40;
 
 class Water {
 	static CFL = 0.45;
+	static ANTIALIAS = 0.03; // conservative (exact-mean) diffusion per tick; damps advection checkerboard only
 	liquid = true;
 	pMin = 0;
 	pMax = 0;
@@ -81,11 +82,13 @@ class Water {
 		this.solid = new Uint8Array(this.W * this.W);
 		this.drained = f();
 		this.drainedT = f();
-		// Temperature snapshot for Boussinesq buoyancy: frozen at the start of each tick so the buoyancy
-		// responds to real, persistent gradients but not to the T perturbations the current tick's velocity
-		// advects — without this lag the feedback loop (velocity → T advection → buoyancy → velocity)
-		// amplifies numerical noise in an isothermal box into spurious convection.
-		this.buoyT = f();
+			// Temperature snapshot for Boussinesq buoyancy: frozen at the start of each tick so the buoyancy
+			// responds to real, persistent gradients but not to the T perturbations the current tick's velocity
+			// advects — without this lag the feedback loop (velocity → T advection → buoyancy → velocity)
+			// amplifies numerical noise in an isothermal box into spurious convection. It is then spatially
+			// low-passed (smoothBuoyancy) so the grid-scale checkerboard it would otherwise drive never forms.
+			this.buoyT = f();
+			this.buoyB = f(); // scratch for the buoyancy blur
 		// Object grouping scratch: sized once so a tick never allocates.
 		this.fluid = new Int32Array(this.W * this.W);
 		this.srcGroup = new Int32Array(this.W * this.W);
@@ -170,6 +173,7 @@ class Water {
 		for (let y = 1; y <= this.N; y++)
 			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!this.solid[i]) { buoyT[i] = this.T[i]; sum += this.T[i]; count++; }
 		this.buoyRef = count ? sum / count : T0;
+		this.smoothBuoyancy();
 		const diffusion = Math.max(this.par.viscosity || 0, this.par.conduct || 0);
 		let longest = Water.CFL / Math.max(this.sMax, 0.001);
 		if (diffusion > 0) longest = Math.min(longest, 0.2 / diffusion);
@@ -192,12 +196,39 @@ class Water {
 			this.volumeIn += this.sourceCurrent * this.dt;
 			this.volumeOut += this.sinkCurrent * this.dt;
 		}
+		// Upwind advection of a sharp thermal front seeds a wavelength-2 (checkerboard)
+		// temperature oscillation. A light, conservative diffusion step damps only that
+		// highest-frequency noise. It is exact-mean preserving (each cell is a symmetric
+		// exchange with its fluid neighbours), so it conserves total heat and the
+		// convection the sim is meant to show is left intact.
+		if (diffusion > 0 && Water.ANTIALIAS > 0) this.antiAliasT(Water.ANTIALIAS);
 		this.time += sub * this.dt;
 		this.mass = this.volume;
 		this.mass0 = this.volume0;
 		this.massIn = this.volumeIn;
 		this.massOut = this.volumeOut;
 		this.statistics();
+	}
+
+	/** Light conservative diffusion: each fluid cell exchanges heat symmetrically with its fluid
+	 *  neighbours, so the global sum is preserved exactly. A small per-tick weight damps only the
+	 *  wavelength-2 noise upwind advection plants at sharp fronts. The new field is written to the
+	 *  T1 scratch from the old T (a Jacobi sweep, not in place) so the pairwise exchanges cancel
+	 *  and total heat is conserved. */
+	antiAliasT(w) {
+		const { N, W, solid, T, T1 } = this;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				if (solid[i]) { T1[i] = T[i]; continue; }
+				let d = 0;
+				if (x > 1 && !solid[i - 1]) d += T[i - 1] - T[i];
+				if (x < N && !solid[i + 1]) d += T[i + 1] - T[i];
+				if (y > 1 && !solid[i - W]) d += T[i - W] - T[i];
+				if (y < N && !solid[i + W]) d += T[i + W] - T[i];
+				T1[i] = T[i] + w * d;
+			}
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) T[i] = T1[i];
 	}
 
 	/** Objects and ambient depletion, each balanced inside the body of water it sits in. */
@@ -340,6 +371,30 @@ class Water {
 		return groups;
 	}
 
+	/** Spatial low-pass of the frozen buoyancy snapshot. A separable [1,2,1] kernel annihilates the
+	 * wavelength-2 (alternating cells) mode that upwind advection would otherwise turn into the flickering
+	 * temperature checkerboard, while leaving the large-scale gradient that drives convection intact.
+	 * Walls and the rim are clamped to the centre cell, so the blur never pulls wall values into the fluid. */
+	smoothBuoyancy() {
+		const { N, W, solid, buoyT, buoyB } = this;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const c = buoyT[i];
+				let w = 2, s = 2 * c;
+				if (x > 1 && !solid[i - 1]) { w++; s += buoyT[i - 1]; }
+				if (x < N && !solid[i + 1]) { w++; s += buoyT[i + 1]; }
+				buoyB[i] = s / w;
+			}
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				const c = buoyB[i];
+				let w = 2, s = 2 * c;
+				if (y > 1 && !solid[i - W]) { w++; s += buoyB[i - W]; }
+				if (y < N && !solid[i + W]) { w++; s += buoyB[i + W]; }
+				buoyT[i] = s / w;
+			}
+	}
+
 	/** Split the finished q field into what enters and what leaves, for the status line. */
 	measureCurrents() {
 		const { N, W, q } = this;
@@ -395,12 +450,15 @@ class Water {
 	 * temperature-dependent part is Boussinesq buoyancy: hot cells get less downward pull and rise,
 	 * cold cells sink, so a warmed-from-below box convects instead of sitting still. The buoyancy is
 	 * relative to the domain mean, so a uniform temperature field (at any level) produces no buoyancy
-	 * perturbation and the projection keeps the tank still — only a real spatial gradient drives flow. */
+	 * perturbation and the projection keeps the tank still — only a real spatial gradient drives flow.
+	 * `gForce` scales the whole body force (hydrostatic and buoyant together); `buoyancy` scales only
+	 * the Boussinesq coefficient, i.e. how strongly temperature modulates the pull. */
 	forces() {
 		const { N, W, u, v, u1, v1, buoyT, fric, solid, par, dt } = this;
 		const nu = Math.min(Math.max(0, par.viscosity || 0), 0.2 / dt);
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
-		const base = par.gravity ? (GRAVITY * 64) / N : 0;
+		const base = par.gravity ? (GRAVITY * 64 / N) * (par.gForce ?? 1) : 0;
+		const BETAeff = BETA * (par.buoyancy ?? 1);
 		const ref = this.buoyRef;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
@@ -424,9 +482,12 @@ class Water {
 					const up = y === 1 || solid[i - W] ? c : v1[i - W];
 					const down = y === N - 1 || solid[b + W] ? c : v1[b + W];
 					const k = kf * (fric[i] + fric[b]), drag = DRAG + k;
-					// Boussinesq body force: the uniform part is the hydrostatic pull the projection
-					// balances; the deviation from the mean temperature is the buoyancy that drives convection.
-					const buo = base * (1 - BETA * (buoyT[i] - ref) / T0);
+				// Boussinesq body force: the uniform part is the hydrostatic pull the projection
+				// balances; the deviation from the mean temperature is the buoyancy that drives convection.
+				// The face-average of the low-passed snapshot avoids a half-cell bias between the cells the
+				// face sits between and keeps the checkerboard mode out of the velocity that drives it.
+				const tFace = (buoyT[i] + buoyT[b]) * 0.5;
+				const buo = base * (1 - BETAeff * (tFace - ref) / T0);
 					let next = (c + dt * nu * (left + right + up + down - 4 * c) + dt * buo) / (1 + dt * Math.max(0, drag));
 					if (k < 0) next += dt * -k * c * Math.max(0, 1 - (c * c) / (BOOST * BOOST));
 					v[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
