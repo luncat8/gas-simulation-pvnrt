@@ -18,11 +18,6 @@ const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
 const MAX_FLOW = 40;
 
-// The water side of a face: its upwind cell, unless that cell is dry air, then the other cell.
-function wetSide(upwindCell, otherCell, wet) {
-	return wet[upwindCell] ? upwindCell : otherCell;
-}
-
 class Water {
 	static CFL = 0.45;
 	static ANTIALIAS = 0.125; // deadbeat damping of the 2D checker mode, without reversing its sign
@@ -79,6 +74,7 @@ class Water {
 		this.rhs = f();
 		this.deplete = f();
 		this.q = f();
+		this.qs = f(); // scalar source/sink rates, separate from the velocity flow `q` under a free surface
 		this.fric = f();
 		this.ground = f();
 		this.held = new Uint8Array(this.W * this.W);
@@ -101,10 +97,15 @@ class Water {
 		this.transportDiv = f();
 		this.transportCount = new Int32Array(this.W * this.W);
 		this.transportHasQ = new Uint8Array(this.W * this.W);
+		this.bodySinkHeat = new Float64Array(this.W * this.W); // per-body sink heat rate for the distributed surface sink
+		this.bodySrcHeat = new Float64Array(this.W * this.W);
+		this.transportShare = new Float64Array(this.W * this.W);
 		this.srcGroup = new Int32Array(this.W * this.W);
 		this.sinkGroup = new Int32Array(this.W * this.W);
 		this.srcSize = new Int32Array(this.W * this.W);
 		this.sinkSize = new Int32Array(this.W * this.W);
+		this.srcSeen = new Uint8Array(this.W * this.W);
+		this.sinkSeen = new Uint8Array(this.W * this.W);
 		this.bodyIn = new Float32Array(this.W * this.W);
 		this.bodyOut = new Float32Array(this.W * this.W);
 		this.stack = new Int32Array(this.W * this.W);
@@ -126,7 +127,7 @@ class Water {
 		this.T.fill(T);
 		this.T1.fill(T);
 		this.buoyT.fill(T);
-		for (const a of [this.p, this.p1, this.u, this.v, this.u1, this.v1, this.fx, this.fy, this.rhs, this.deplete, this.q, this.drained, this.drainedT]) a.fill(0);
+		for (const a of [this.p, this.p1, this.u, this.v, this.u1, this.v1, this.fx, this.fy, this.rhs, this.deplete, this.q, this.qs, this.drained, this.drainedT]) a.fill(0);
 		for (let i = 0; i < this.ground.length; i++) if (!this.held[i]) this.ground[i] = T;
 		this.markSolid();
 		this.measureGround();
@@ -181,14 +182,11 @@ class Water {
 		// for the whole tick, so buoyancy responds to real, persistent gradients but not to the T
 		// perturbations this tick's velocity advects — breaking the feedback loop that would otherwise
 		// amplify numerical noise in an isothermal box into spurious convection.
-		const { buoyT, wet, solid, T } = this;
+		const { buoyT, wet, T } = this;
 		let sum = 0, count = 0;
 		for (let y = 1; y <= this.N; y++)
 			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (wet[i]) { buoyT[i] = T[i]; sum += T[i]; count++; }
 		this.buoyRef = count ? sum / count : T0;
-		// Air above a free surface is at the water's reference temperature: its own cooling must not sink it.
-		for (let y = 1; y <= this.N; y++)
-			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!solid[i] && !wet[i]) buoyT[i] = this.buoyRef;
 		this.smoothBuoyancy();
 		const diffusion = Math.max(this.par.viscosity || 0, this.par.conduct || 0);
 		let longest = Water.CFL / Math.max(this.sMax, 0.001);
@@ -233,25 +231,29 @@ class Water {
 	 *  wavelength-2 mode is removed in one pass (1 - 8w = 0), rather than flipped to its opposite
 	 *  sign on the next pass. The Jacobi scratch write keeps the pairwise exchanges cancelling. */
 	antiAliasT(w) {
-		const { N, W, solid, T, T1 } = this;
+		const { N, W, solid, wet, par, T, T1 } = this, surf = par.surface;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
-				if (solid[i]) { T1[i] = T[i]; continue; }
+				if (solid[i] || (surf && !wet[i])) { T1[i] = T[i]; continue; }
 				let d = 0;
-				if (x > 1 && !solid[i - 1]) d += T[i - 1] - T[i];
-				if (x < N && !solid[i + 1]) d += T[i + 1] - T[i];
-				if (y > 1 && !solid[i - W]) d += T[i - W] - T[i];
-				if (y < N && !solid[i + W]) d += T[i + W] - T[i];
+				if (x > 1 && !solid[i - 1] && (!surf || wet[i - 1])) d += T[i - 1] - T[i];
+				if (x < N && !solid[i + 1] && (!surf || wet[i + 1])) d += T[i + 1] - T[i];
+				if (y > 1 && !solid[i - W] && (!surf || wet[i - W])) d += T[i - W] - T[i];
+				if (y < N && !solid[i + W] && (!surf || wet[i + W])) d += T[i + W] - T[i];
 				T1[i] = T[i] + w * d;
 			}
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) T[i] = T1[i];
 	}
 
-	/** Objects and ambient depletion, each balanced inside the body of water it sits in. */
+	/** Objects and ambient depletion, each balanced inside the body of water it sits in.
+	 *  With a free surface the velocity flow (`q`) pairs source and sink inside one wet body, while the
+	 *  scalar rates (`qs`) follow the volume exchange: a source heats its cell toward `srcT` even when its
+	 *  body has no sink yet, because the level rise is the outflow. Dry cells take no part in either. */
 	prepareDepletion() {
-		const { N, W, type, solid, par, q, deplete, fluid, srcGroup, sinkGroup, srcSize, sinkSize } = this;
+		const { N, W, type, solid, wet, par, q, qs, deplete, fluid, srcGroup, sinkGroup, srcSize, sinkSize, bodyIn, bodyOut, srcSeen, sinkSeen } = this, surf = par.surface, bodyOf = this.surfaces.body;
 		q.fill(0);
+		qs.fill(0);
 		deplete.fill(0);
 		if (this.bodyDirty) this.labelObjects();
 		const amount = Math.max(0, par.sinkSource ?? 0);
@@ -259,12 +261,37 @@ class Water {
 		const sinks = this.sinkCount, sources = this.sourceCount;
 		// Water cannot be compressed: a body only moves what both of its sides can take, so a lone
 		// source or sink stays still instead of pushing the whole box around.
-		if (sinks > 0 && sources > 0)
+		if (surf) {
+			// Body ids move when levels split or merge, so the per-body source/sink counts are refreshed here.
+			bodyIn.fill(0);
+			bodyOut.fill(0);
+			srcSeen.fill(0);
+			sinkSeen.fill(0);
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					const gs = srcGroup[i], go = sinkGroup[i];
+					if (gs && !srcSeen[gs]) { srcSeen[gs] = 1; bodyIn[bodyOf[i]]++; }
+					if (go && !sinkSeen[go]) { sinkSeen[go] = 1; bodyOut[bodyOf[i]]++; }
+				}
+			const scalar = Math.min(amount, MAX_FLOW);
+			for (let y = 1; y <= N; y++)
+				for (let i = y * W + 1, e = i + N; i < e; i++) {
+					if (!wet[i] || solid[i]) continue;
+					const out = sinkGroup[i], into = srcGroup[i], b = bodyOf[i];
+					if (out) {
+						qs[i] -= scalar / sinkSize[out];
+						q[i] -= this.objectFlow(b, false) / sinkSize[out];
+					} else if (into) {
+						qs[i] += scalar / srcSize[into];
+						q[i] += this.objectFlow(b, true) / srcSize[into];
+					}
+				}
+		} else if (sinks > 0 && sources > 0)
 			for (let y = 1; y <= N; y++)
 				for (let i = y * W + 1, e = i + N; i < e; i++) {
 					const out = sinkGroup[i], into = srcGroup[i];
-					if (out) q[i] -= this.objectFlow(fluid[i], false) / sinkSize[out];
-					else if (into) q[i] += this.objectFlow(fluid[i], true) / srcSize[into];
+					if (out) { q[i] -= this.objectFlow(fluid[i], false) / sinkSize[out]; qs[i] = q[i]; }
+					else if (into) { q[i] += this.objectFlow(fluid[i], true) / srcSize[into]; qs[i] = q[i]; }
 				}
 		// Ambient drain needs a source to refill it; without one, nothing is lost.
 		if (!sources || rate === 0) {
@@ -274,7 +301,7 @@ class Water {
 		let total = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i] || type[i] === SOURCE || type[i] === SINK) continue;
+				if (solid[i] || (surf && !wet[i]) || type[i] === SOURCE || type[i] === SINK) continue;
 				const d = Math.min(rate, MAX_DEPLETION_RATE);
 				deplete[i] = d;
 				total += d;
@@ -288,9 +315,15 @@ class Water {
 		total *= shrink;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (surf && !wet[i]) continue;
 				const into = srcGroup[i];
-				if (into) q[i] += total / sources / srcSize[into];
-				else if (!solid[i]) q[i] -= deplete[i];
+				if (into) {
+					if (!surf) { q[i] += total / sources / srcSize[into]; qs[i] = q[i]; }
+				} else if (!solid[i]) {
+					q[i] -= surf ? 0 : deplete[i];
+					if (surf) qs[i] -= deplete[i];
+					else qs[i] = q[i];
+				}
 			}
 		this.measureCurrents();
 	}
@@ -361,6 +394,31 @@ class Water {
 		this.volumeOut += surfaces.outflow;
 		this.sourceCurrent = surfaces.inflow / TICK;
 		this.sinkCurrent = surfaces.outflow / TICK;
+		if (this.sourceCount) this.creditSourceHeat();
+	}
+
+	/** The transport source term adds the inflowing heat only beyond what the velocity divergence at the
+	 *  source cells already carries out. The unpaired remainder (`qs - q` at the source cells, times their
+	 *  temperature) is the rest of the inflow's absolute heat: spread it over the body here, once, after
+	 *  the relabel hand-over has balanced the level change itself. */
+	creditSourceHeat() {
+		const { N, W, T, type, q, qs, bodySrcHeat } = this, surfaces = this.surfaces, bodyOf = surfaces.body;
+		bodySrcHeat.fill(0);
+		let any = false;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++)
+				if (type[i] === SOURCE && qs[i] > q[i] && surfaces.wet[i]) {
+					bodySrcHeat[bodyOf[i]] += (qs[i] - q[i]) * T[i] * TICK;
+					any = true;
+				}
+		if (!any) return;
+		for (let b = 1; b <= surfaces.bodies; b++) if (surfaces.volume[b] >= 1) bodySrcHeat[b] /= surfaces.volume[b];
+		else bodySrcHeat[b] = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				const k = bodyOf[i];
+				if (k && surfaces.prevFrac[i] > 0 && bodySrcHeat[k]) T[i] += bodySrcHeat[k];
+			}
 	}
 
 	/** Flood fill one object kind into `group`, writing each group's cell count into `size`. */
@@ -406,21 +464,21 @@ class Water {
 	 * temperature checkerboard, while leaving the large-scale gradient that drives convection intact.
 	 * Walls and the rim are clamped to the centre cell, so the blur never pulls wall values into the fluid. */
 	smoothBuoyancy() {
-		const { N, W, solid, buoyT, buoyB } = this;
+		const { N, W, solid, wet, par, buoyT, buoyB } = this, surf = par.surface;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const c = buoyT[i];
 				let w = 2, s = 2 * c;
-				if (x > 1 && !solid[i - 1]) { w++; s += buoyT[i - 1]; }
-				if (x < N && !solid[i + 1]) { w++; s += buoyT[i + 1]; }
+				if (x > 1 && !solid[i - 1] && (!surf || wet[i - 1])) { w++; s += buoyT[i - 1]; }
+				if (x < N && !solid[i + 1] && (!surf || wet[i + 1])) { w++; s += buoyT[i + 1]; }
 				buoyB[i] = s / w;
 			}
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const c = buoyB[i];
 				let w = 2, s = 2 * c;
-				if (y > 1 && !solid[i - W]) { w++; s += buoyB[i - W]; }
-				if (y < N && !solid[i + W]) { w++; s += buoyB[i + W]; }
+				if (y > 1 && !solid[i - W] && (!surf || wet[i - W])) { w++; s += buoyB[i - W]; }
+				if (y < N && !solid[i + W] && (!surf || wet[i + W])) { w++; s += buoyB[i + W]; }
 				buoyT[i] = s / w;
 			}
 	}
@@ -442,7 +500,7 @@ class Water {
 
 	/** Upwind face advection; momentum off deliberately skips this pass. */
 	advectVelocity() {
-		const { N, W, u, v, u1, v1, solid, par, dt } = this;
+		const { N, W, u, v, u1, v1, solid, wet, par, dt } = this, surf = par.surface;
 		this.closeFaces(u1, 1);
 		this.closeFaces(v1, W);
 		if (par.momentum === false) {
@@ -456,18 +514,18 @@ class Water {
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const a = u[i], c = 0.25 * (v[i] + v[i - 1] + v[i - W] + v[i - 1 - W]);
-				const left = x === 1 || solid[i - 1] ? a : u[i - 1];
-				const right = x === N || solid[i + 1] ? a : u[i + 1];
-				const up = y === 1 || solid[i - W] ? a : u[i - W];
-				const down = y === N || solid[i + W] ? a : u[i + W];
+				const left = x === 1 || solid[i - 1] || (surf && !wet[i - 1]) ? a : u[i - 1];
+				const right = x === N || solid[i + 1] || (surf && !wet[i + 1]) ? a : u[i + 1];
+				const up = y === 1 || solid[i - W] || (surf && !wet[i - W]) ? a : u[i - W];
+				const down = y === N || solid[i + W] || (surf && !wet[i + W]) ? a : u[i + W];
 				const dx = a >= 0 ? a - left : right - a;
 				const dy = c >= 0 ? a - up : down - a;
 				u1[i] = a - dt * (a * dx + c * dy);
 				const b = v[i], d = 0.25 * (u[i] + u[i - 1] + u[i - W] + u[i - 1 - W]);
-				const vl = x === 1 || solid[i - 1] ? b : v[i - 1];
-				const vr = x === N || solid[i + 1] ? b : v[i + 1];
-				const vu = y === 1 || solid[i - W] ? b : v[i - W];
-				const vd = y === N || solid[i + W] ? b : v[i + W];
+				const vl = x === 1 || solid[i - 1] || (surf && !wet[i - 1]) ? b : v[i - 1];
+				const vr = x === N || solid[i + 1] || (surf && !wet[i + 1]) ? b : v[i + 1];
+				const vu = y === 1 || solid[i - W] || (surf && !wet[i - W]) ? b : v[i - W];
+				const vd = y === N || solid[i + W] || (surf && !wet[i + W]) ? b : v[i + W];
 				const ddx = d >= 0 ? b - vl : vr - b;
 				const ddy = b >= 0 ? b - vu : vd - b;
 				v1[i] = b - dt * (d * ddx + b * ddy);
@@ -485,7 +543,7 @@ class Water {
 	 * `gForce` scales the whole body force (hydrostatic and buoyant together); `buoyancy` scales only
 	 * the Boussinesq coefficient, i.e. how strongly temperature modulates the pull. */
 	forces() {
-		const { N, W, u, v, u1, v1, buoyT, fric, solid, par, dt } = this;
+		const { N, W, u, v, u1, v1, buoyT, fric, solid, wet, par, dt } = this, surf = par.surface;
 		const nu = Math.min(Math.max(0, par.viscosity || 0), 0.2 / dt);
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const base = par.gravity ? (GRAVITY * 64 / N) * (par.gForce ?? 1) : 0;
@@ -494,24 +552,24 @@ class Water {
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const j = i + 1, a = u1[i];
-				if (x === N || solid[i] || solid[j]) u[i] = 0;
+				if (x === N || solid[i] || solid[j] || (surf && (!wet[i] || !wet[j]))) u[i] = 0;
 				else {
-					const left = x === 1 || solid[i - 1] ? a : u1[i - 1];
-					const right = x === N - 1 || solid[j + 1] ? a : u1[j + 1];
-					const up = y === 1 || solid[i - W] ? a : u1[i - W];
-					const down = y === N || solid[i + W] ? a : u1[i + W];
+					const left = x === 1 || solid[i - 1] || (surf && !wet[i - 1]) ? a : u1[i - 1];
+					const right = x === N - 1 || solid[j + 1] || (surf && !wet[j + 1]) ? a : u1[j + 1];
+					const up = y === 1 || solid[i - W] || (surf && !wet[i - W]) ? a : u1[i - W];
+					const down = y === N || solid[i + W] || (surf && !wet[i + W]) ? a : u1[i + W];
 					const k = kf * (fric[i] + fric[j]), drag = DRAG + k;
 					let next = (a + dt * nu * (left + right + up + down - 4 * a)) / (1 + dt * Math.max(0, drag));
 					if (k < 0) next += dt * -k * a * Math.max(0, 1 - (a * a) / (BOOST * BOOST));
 					u[i] = Math.max(-MAX_SPEED, Math.min(MAX_SPEED, next));
 				}
 				const b = i + W, c = v1[i];
-				if (y === N || solid[i] || solid[b]) v[i] = 0;
+				if (y === N || solid[i] || solid[b] || (surf && (!wet[i] || !wet[b]))) v[i] = 0;
 				else {
-					const left = x === 1 || solid[i - 1] ? c : v1[i - 1];
-					const right = x === N || solid[i + 1] ? c : v1[i + 1];
-					const up = y === 1 || solid[i - W] ? c : v1[i - W];
-					const down = y === N - 1 || solid[b + W] ? c : v1[b + W];
+					const left = x === 1 || solid[i - 1] || (surf && !wet[i - 1]) ? c : v1[i - 1];
+					const right = x === N || solid[i + 1] || (surf && !wet[i + 1]) ? c : v1[i + 1];
+					const up = y === 1 || solid[i - W] || (surf && !wet[i - W]) ? c : v1[i - W];
+					const down = y === N - 1 || solid[b + W] || (surf && !wet[b + W]) ? c : v1[b + W];
 					const k = kf * (fric[i] + fric[b]), drag = DRAG + k;
 				// Boussinesq body force: the uniform part is the hydrostatic pull the projection
 				// balances; the deviation from the mean temperature is the buoyancy that drives convection.
@@ -530,12 +588,12 @@ class Water {
 
 	/** Solve the symmetric pressure projection with a closed, no-through boundary. */
 	project() {
-		const { N, W, u, v, u1, v1, rhs, q, solid } = this;
+		const { N, W, u, v, u1, v1, rhs, q, solid, wet, par } = this, surf = par.surface;
 		let p = this.p, p1 = this.p1;
 		let sum = 0, count = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i]) {
+				if (solid[i] || (surf && !wet[i])) {
 					rhs[i] = 0;
 					continue;
 				}
@@ -546,19 +604,19 @@ class Water {
 			}
 		const correction = (this.correction = count ? sum / count : 0);
 		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) rhs[i] -= correction;
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) rhs[i] -= correction;
 		for (let k = 0; k < PRESSURE_ITERS; k++) {
 			for (let y = 1; y <= N; y++)
 				for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
-					if (solid[i]) {
+					if (solid[i] || (surf && !wet[i])) {
 						p1[i] = 0;
 						continue;
 					}
 					let neighbours = 0, total = 0, active = 0;
-					if (x > 1 && !solid[i - 1]) { total += p[i - 1]; active++; }
-					if (x < N && !solid[i + 1]) { total += p[i + 1]; active++; }
-					if (y > 1 && !solid[i - W]) { total += p[i - W]; active++; }
-					if (y < N && !solid[i + W]) { total += p[i + W]; active++; }
+					if (x > 1 && !solid[i - 1] && (!surf || wet[i - 1])) { total += p[i - 1]; active++; }
+					if (x < N && !solid[i + 1] && (!surf || wet[i + 1])) { total += p[i + 1]; active++; }
+					if (y > 1 && !solid[i - W] && (!surf || wet[i - W])) { total += p[i - W]; active++; }
+					if (y < N && !solid[i + W] && (!surf || wet[i + W])) { total += p[i + W]; active++; }
 					neighbours = active;
 					p1[i] = neighbours ? (total - rhs[i]) / (neighbours + PRESSURE_REG) : 0;
 				}
@@ -571,41 +629,39 @@ class Water {
 		const pressure = p;
 		let mean = 0, fluid = 0;
 		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) { mean += pressure[i]; fluid++; }
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) { mean += pressure[i]; fluid++; }
 		mean = fluid ? mean / fluid : 0;
 		for (let y = 1; y <= N; y++)
-			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i]) pressure[i] -= mean;
+			for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) pressure[i] -= mean;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const right = i + 1, down = i + W;
-				u1[i] = x === N || solid[i] || solid[right] ? 0 : u[i] - (pressure[right] - pressure[i]);
-				v1[i] = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);
+				u1[i] = x === N || solid[i] || solid[right] || (surf && (!wet[i] || !wet[right])) ? 0 : u[i] - (pressure[right] - pressure[i]);
+				v1[i] = y === N || solid[i] || solid[down] || (surf && (!wet[i] || !wet[down])) ? 0 : v[i] - (pressure[down] - pressure[i]);
 			}
 		this.closeFaces(u1, 1);
 		this.closeFaces(v1, W);
 	}
 
 	/** Conservative upwind temperature flux and external source/depletion mixing.
-	 *  A face between water and air carries no conduction, and its inflow takes the water side's T:
-	 *  the air above a free surface holds no heat the water should receive. */
+	 *  With a free surface only wet cells take part: a face to a dry cell is a boundary with no flux,
+	 *  so heat neither enters from nor leaves through the space above the water. */
 	transportTemperature() {
-		const { N, W, T, T1, u, v, fx, fy, q, rhs, type, solid, wet, par, dt, correction, fluid } = this;
+		const { N, W, T, T1, u, v, fx, fy, q, qs, rhs, type, solid, wet, par, dt, correction, fluid, bodySinkHeat, transportShare, bodyIn, bodyOut } = this, surf = par.surface, bodyOf = this.surfaces.body, prevFrac = this.surfaces.prevFrac;
 		const conduct = Math.min(Math.max(0, par.conduct || 0), 0.2 / dt), srcT = par.srcT || T0;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const right = i + 1;
-				if (x === N || solid[i] || solid[right]) fx[i] = 0;
+				if (x === N || solid[i] || solid[right] || (surf && (!wet[i] || !wet[right]))) fx[i] = 0;
 				else {
-					const a = u[i], donor = wetSide(a >= 0 ? i : right, a >= 0 ? right : i, wet);
-					const air = wet[i] !== wet[right];
-					fx[i] = dt * (a * T[donor] + (air ? 0 : conduct * (T[i] - T[right])));
+					const a = u[i], donor = a >= 0 ? i : right;
+					fx[i] = dt * (a * T[donor] + conduct * (T[i] - T[right]));
 				}
 				const down = i + W;
-				if (y === N || solid[i] || solid[down]) fy[i] = 0;
+				if (y === N || solid[i] || solid[down] || (surf && (!wet[i] || !wet[down]))) fy[i] = 0;
 				else {
-					const a = v[i], donor = wetSide(a >= 0 ? i : down, a >= 0 ? down : i, wet);
-					const air = wet[i] !== wet[down];
-					fy[i] = dt * (a * T[donor] + (air ? 0 : conduct * (T[i] - T[down])));
+					const a = v[i], donor = a >= 0 ? i : down;
+					fy[i] = dt * (a * T[donor] + conduct * (T[i] - T[down]));
 				}
 			}
 		// A closed body has no external volume flow. Remove the projection's small residual
@@ -616,28 +672,46 @@ class Water {
 		transportDiv.fill(0);
 		transportCount.fill(0);
 		transportHasQ.fill(0);
+		bodySinkHeat.fill(0);
+		transportShare.fill(0);
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i]) { rhs[i] = 0; continue; }
+				if (solid[i] || (surf && !wet[i])) { rhs[i] = 0; continue; }
 				const div = u[i] - u[i - 1] + v[i] - v[i - W];
 				rhs[i] = dt * T[i] * div;
-				const body = fluid[i];
+				const body = surf ? bodyOf[i] : fluid[i];
 				transportDiv[body] += rhs[i];
 				transportCount[body]++;
-				if (q[i] !== 0) transportHasQ[body] = 1;
+				if (qs[i] !== 0) transportHasQ[body] = 1;
+				if (surf) {
+					transportShare[body] += prevFrac[i];
+					if (qs[i] < 0 && type[i] === SINK && !(bodyIn[body] && bodyOut[body])) bodySinkHeat[body] += -qs[i] * T[i];
+				}
 			}
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
-				if (solid[i]) {
+				if (solid[i] || (surf && !wet[i])) {
 					T1[i] = T[i];
 					continue;
 				}
 				const left = x === 1 ? 0 : fx[i - 1], top = y === 1 ? 0 : fy[i - W];
-				const body = fluid[i], hasQ = transportHasQ[body] !== 0;
+				const body = surf ? bodyOf[i] : fluid[i], hasQ = transportHasQ[body] !== 0;
 				const compensation = transportCount[body] ? transportDiv[body] / transportCount[body] : 0;
 				// The projection removed the mean divergence, so that is the flow the cells actually see.
-				const qe = hasQ ? q[i] - correction : 0;
-				const external = dt * qe * (qe > 0 && type[i] === SOURCE ? srcT : T[i]);
+				// Under a surface the scalar rate is its own (see prepareDepletion). An unpaired sink has no
+				// inflow velocity to balance a local removal term, so its heat removal is spread over its body.
+				let qe, external;
+				if (surf) {
+					qe = qs[i];
+					// A source cell's inflow heat is `qs*srcT`; the part already carried out by the velocity
+					// divergence at the cell (`q`) is in the fluxes, so only the unpaired remainder mixes toward `srcT`.
+					external = dt * (qe > 0 && type[i] === SOURCE ? qe * srcT + (q[i] - qe) * T[i] : qe * T[i]);
+					if (qe < 0 && type[i] === SINK && bodySinkHeat[body] > 0) external = 0;
+					if (bodySinkHeat[body] && transportShare[body] > 0) external -= dt * bodySinkHeat[body] / Math.max(transportShare[body], 1);
+				} else {
+					qe = hasQ ? q[i] - correction : 0;
+					external = dt * qe * (qe > 0 && type[i] === SOURCE ? srcT : T[i]);
+				}
 				const closedCorrection = hasQ ? 0 : rhs[i] - compensation;
 				T1[i] = Math.max(T_MIN, T[i] - (fx[i] - left) - (fy[i] - top) + external + closedCorrection);
 				if (qe < 0 && type[i] === SINK) {
@@ -651,7 +725,7 @@ class Water {
 
 	/** Zero ghost faces and every face touching a wall or the closed outer edge. */
 	closeFaces(a, s) {
-		const { N, W, solid } = this;
+		const { N, W, solid, wet, par } = this, surf = par.surface;
 		for (let k = 0; k < W; k++) {
 			a[k] = 0;
 			a[(N + 1) * W + k] = 0;
@@ -663,7 +737,7 @@ class Water {
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const edge = s === 1 ? x === N : y === N;
-				if (edge || solid[i] || solid[i + s]) a[i] = 0;
+				if (edge || solid[i] || solid[i + s] || (surf && (!wet[i] || !wet[i + s]))) a[i] = 0;
 			}
 	}
 
@@ -679,11 +753,11 @@ class Water {
 
 	/** Exchange heat once per tick; held ground is an infinite reservoir. */
 	warmGround() {
-		const { N, W, T, ground, held, solid, par } = this, rate = Math.max(0, par.soak || 0) * TICK;
+		const { N, W, T, ground, held, solid, wet, par } = this, rate = Math.max(0, par.soak || 0) * TICK, surf = par.surface;
 		if (rate > 0)
 			for (let y = 1; y <= N; y++)
 				for (let i = y * W + 1, e = i + N; i < e; i++) {
-					if (solid[i]) continue;
+					if (solid[i] || (surf && !wet[i])) continue;
 					const exchange = rate * (ground[i] - T[i]) / (1 + rate);
 					T[i] += exchange;
 					if (!held[i]) ground[i] -= exchange;

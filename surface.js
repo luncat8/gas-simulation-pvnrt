@@ -34,6 +34,14 @@ class FreeSurface {
 		this.relabelStamp = 0;
 		this.spillSite = new Int32Array(W * W + 2);
 		this.spillTemp = new Float64Array(W * W + 2);
+		this.spillAmt = new Float64Array(W * W + 2);
+		this.spillDonor = new Int32Array(W * W + 2);
+		this.spillInHeat = new Float64Array(W * W + 2);
+		this.spillOutHeat = new Float64Array(W * W + 2);
+		this.gainHeat = new Float64Array(W * W + 2);
+		this.lossHeat = new Float64Array(W * W + 2);
+		this.bodyAdj = new Float64Array(W * W + 2);
+		this.bodyVolHeat = new Float64Array(W * W + 2);
 		this.spillCount = 0;
 		const f = () => new Float64Array(W * W);
 		this.volume = f();
@@ -223,6 +231,8 @@ class FreeSurface {
 				level[target] = lv;
 				this.spillSite[slot] = cell;
 				this.spillTemp[slot] = tSpill;
+				this.spillAmt[slot] = excess;
+				this.spillDonor[slot] = this.seed[up];
 			}
 			this.measureCapacities(n);
 			for (let b = 1; b <= n; b++) if (this.seed[b] >= 0 && volume[b] > this.capacity[b]) volume[b] = this.capacity[b];
@@ -255,15 +265,27 @@ class FreeSurface {
 	}
 
 	/** Temperature of the water that leaves body b over its crest: the share-weighted mean of its top wet row
-	 *  before the relabel. Water spills off the top of the pool, not from its mean. */
+	 *  cells beside the crest (a solid neighbour with an exposed top), else the whole top row mean.
+	 *  Water spills at the crest, not from the far end of the surface row. */
 	surfaceTemperature(b) {
-		const { N, W, body, heatOld } = this, T = this.temperature();
+		const { N, W, body, heatOld, solid } = this, T = this.temperature();
 		let top = N;
 		for (let y = 0; y < N; y++)
 			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++)
 				if (top === N && body[i] === b && heatOld[i] > WET_MIN) top = y;
 		if (top === N) return NaN;
 		let heat = 0, mass = 0;
+		for (let i = (top + 1) * W + 1, e = i + N; i < e; i++) {
+			if (body[i] !== b || heatOld[i] <= WET_MIN) continue;
+			const side = solid[i - 1] ? i - 1 : solid[i + 1] ? i + 1 : -1;
+			if (side >= 0 && !solid[side - W]) {
+				heat += T[i] * heatOld[i];
+				mass += heatOld[i];
+			}
+		}
+		if (mass > 0) return heat / mass;
+		heat = 0;
+		mass = 0;
 		for (let i = (top + 1) * W + 1, e = i + N; i < e; i++)
 			if (body[i] === b && heatOld[i] > WET_MIN) {
 				heat += T[i] * heatOld[i];
@@ -274,16 +296,26 @@ class FreeSurface {
 
 	/** Heat hand-over at the end of a relabel. Water that a cell gains arrives at the temperature of its body:
 	 *  the overflow temperature where a spill landed, else the body's mean before the relabel. Water a cell
-	 *  loses leaves at the cell's own temperature, so the water that stays keeps its heat. */
+	 *  loses leaves at the cell's own temperature. The hand-over itself creates no heat: gains and losses are
+	 *  balanced by a uniform adjustment per body, leaving only spill transfers (donor debited, receiver
+	 *  credited the spilled heat) as net heat movement. New heat from a source enters in the solver's
+	 *  transport pass, not here. */
 	carryHeat() {
-		const { N, W, prevFrac, body, heatOld, heatSum, heatMass, siteTemp, siteSet } = this, T = this.temperature();
+		const { N, W, prevFrac, body, heatOld, heatSum, heatMass, siteTemp, siteSet, spillInHeat, spillOutHeat, gainHeat, lossHeat, bodyAdj, bodyVolHeat } = this, T = this.temperature();
 		const n = this.bodies, stamp = ++this.siteStamp;
 		heatSum.fill(0, 0, n + 1);
 		heatMass.fill(0, 0, n + 1);
+		spillInHeat.fill(0, 0, n + 1);
+		spillOutHeat.fill(0, 0, n + 1);
+		gainHeat.fill(0, 0, n + 1);
+		lossHeat.fill(0, 0, n + 1);
+		bodyVolHeat.fill(0, 0, n + 1);
 		for (let y = 0; y < N; y++)
 			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
 				const k = body[i];
-				if (k && heatOld[i] > WET_MIN) {
+				if (!k) continue;
+				bodyVolHeat[k] += prevFrac[i];
+				if (heatOld[i] > WET_MIN) {
 					heatSum[k] += T[i] * heatOld[i];
 					heatMass[k] += heatOld[i];
 				}
@@ -294,13 +326,27 @@ class FreeSurface {
 			if (!b || !Number.isFinite(this.spillTemp[k])) continue;
 			siteTemp[b] = this.spillTemp[k];
 			siteSet[b] = stamp;
+			const heat = this.spillTemp[k] * this.spillAmt[k];
+			spillInHeat[b] += heat;
+			const donor = body[this.spillDonor[k]];
+			if (donor) spillOutHeat[donor] += heat;
 		}
 		for (let y = 0; y < N; y++)
 			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
-				const gain = prevFrac[i] - heatOld[i], k = body[i];
-				if (!k || gain <= 0) continue;
-				const tIn = siteSet[k] === stamp ? siteTemp[k] : heatMass[k] > 0 ? heatSum[k] / heatMass[k] : T[i];
-				T[i] = (T[i] * heatOld[i] + tIn * gain) / prevFrac[i];
+				const k = body[i];
+				if (!k) continue;
+				const gain = prevFrac[i] - heatOld[i];
+				if (gain > 0) {
+					const tIn = siteSet[k] === stamp ? siteTemp[k] : heatMass[k] > 0 ? heatSum[k] / heatMass[k] : T[i];
+					T[i] = (T[i] * heatOld[i] + tIn * gain) / prevFrac[i];
+					gainHeat[k] += gain * tIn;
+				} else if (gain < 0) lossHeat[k] -= gain * T[i];
+			}
+		for (let k = 1; k <= n; k++) bodyAdj[k] = bodyVolHeat[k] >= 1 ? (spillInHeat[k] - spillOutHeat[k] - gainHeat[k] + lossHeat[k]) / bodyVolHeat[k] : 0;
+		for (let y = 0; y < N; y++)
+			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+				const k = body[i];
+				if (k && prevFrac[i] > 0) T[i] += bodyAdj[k];
 			}
 	}
 

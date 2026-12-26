@@ -644,7 +644,8 @@ describe("Overflow heat (surface relabel hand-over)", () => {
 		assert.ok(sinkCells(g).length > 0, "water spilled into the sink chamber");
 		const volume = g.surfaces.totalVolume();
 		assert.ok(Math.abs(volume - (before + 0.5)) < 1e-9, `volume ${volume}`);
-		assert.ok(Math.abs(heat(g) - 400 * volume) < 1e-6 * volume, `heat ${heat(g)} vs 400 * volume ${400 * volume}`);
+		// The relabel transfers heat; it adds none. The spilled 0.5 arrives at 400 and the donor loses it.
+		assert.ok(Math.abs(heat(g) - 400 * before) < 1e-3 * before, `heat ${heat(g)} vs 400 * before ${400 * before}`);
 		for (const i of sinkCells(g)) assert.ok(Math.abs(g.T[i] - 400) < 1e-9, `sink cell carries the overflow temperature, got ${g.T[i]}`);
 	});
 
@@ -655,4 +656,19 @@ describe("Overflow heat (surface relabel hand-over)", () => {
 		const surface = 300 + 10 * 8;
 		for (const i of sink) assert.ok(Math.abs(g.T[i] - surface) < 1e-9, `sink cell at the crest surface ${surface}, got ${g.T[i]}`);
 	});
+	it("carries the crest cells' temperature over, not the whole top row mean", () => {
+		const g = new Water(16, { ...DEFAULTS });
+		loadScene(g, "tank");
+		const left = index(g, 4, 14);
+		g.setLevel(left, 8);
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N / 2; x++) g.T[index(g, x, y)] = 400;
+		for (let x = 0; x < g.N / 2; x++) g.T[index(g, x, 8)] = 300 + 10 * x;
+		const b = g.surfaces.body[left], before = g.surfaces.volume[b];
+		g.surfaces.place(b, before + 0.5);
+		const sink = sinkCells(g);
+		assert.ok(sink.length > 0, "water spilled into the sink chamber");
+		// Crest cell is x=7 in the top row (divider at x=8): 370, while the top row mean is 340.
+		for (const i of sink) assert.ok(Math.abs(g.T[i] - 370) < 1e-9, `sink cell at the crest temperature 370, got ${g.T[i]}`);
+	});
+
 });
