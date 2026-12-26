@@ -31,7 +31,7 @@ class Particles {
 
 	/** Move every tracer by dt. `sources` are the cell indices of the source cells. */
 	step(g, dt, sources) {
-		const { x, y, life, wait, tail, vel } = this, { N, W, type, solid } = g;
+		const { x, y, life, wait, tail, vel } = this, { N, W, type, solid, wet } = g;
 		const edge = N - 0.001, streak = (STREAK * N) / 64, maxTail = (MAX_STREAK * N) / 64, maxTail2 = maxTail * maxTail;
 		for (let k = 0; k < COUNT; k++) {
 			if (wait[k] > 0) {
@@ -63,7 +63,7 @@ class Particles {
 			tail[2 * k] = X - tx - 0.01; // never zero length, so still gas shows a dot
 			tail[2 * k + 1] = Y - ty;
 			const i = ((Y | 0) + 1) * W + (X | 0) + 1;
-			if (type[i] === SINK || solid[i]) life[k] = 0; // swallowed, or born in a wall
+			if (type[i] === SINK || solid[i] || (wet && !wet[i])) life[k] = 0; // swallowed, born in a wall, or above the water level
 		}
 	}
 

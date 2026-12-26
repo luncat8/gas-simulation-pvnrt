@@ -99,6 +99,8 @@ class ColorRange {
 // ---- painting ----
 
 const WALL_COLOR = 0xff322d2b; // neutral grey, as ABGR: not a data colour
+// Cells above a water level: air in every liquid view, so the surface reads as a line.
+const AIR_COLOR = pack(91, 100, 112);
 
 // Which cells count for the extent.
 const ALL = 0;
@@ -116,12 +118,16 @@ function paintField(mode, g, range, px, seen) {
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
-	const { N, W, type, solid } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
+	const { N, W, type, solid, wet } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
 			if (type[i] === SOLID || (only !== ALL && solid[i])) {
 				px[o++] = WALL_COLOR;
+				continue;
+			}
+			if (wet && !wet[i] && !solid[i]) {
+				px[o++] = AIR_COLOR;
 				continue;
 			}
 			const v = a[i] * scale, t = (v - lo) * k;
@@ -136,12 +142,16 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 }
 
 function paintSpeed(g, hi, px, seen) {
-	const { N, W, u, v, solid } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
+	const { N, W, u, v, solid, wet } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
 			if (solid[i]) {
 				px[o++] = WALL_COLOR;
+				continue;
+			}
+			if (wet && !wet[i]) {
+				px[o++] = AIR_COLOR;
 				continue;
 			}
 			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = Math.sqrt(a * a + b * b), t = k * s;
@@ -157,12 +167,16 @@ function paintSpeed(g, hi, px, seen) {
 
 /** Hue is the heading: 0 = right, 90 = up, 180 = left, 270 = down. Below 5% of top speed it fades to black. */
 function paintDirection(g, hi, px) {
-	const { N, W, u, v, solid } = g, lut = TABLES.direction;
+	const { N, W, u, v, solid, wet } = g, lut = TABLES.direction;
 	const turn = HUES / (2 * Math.PI), top = SHADES - 1, k = (0.5 * top) / (0.05 * hi);
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
 			if (solid[i]) {
 				px[o++] = WALL_COLOR;
+				continue;
+			}
+			if (wet && !wet[i]) {
+				px[o++] = AIR_COLOR;
 				continue;
 			}
 			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = k * Math.sqrt(a * a + b * b);

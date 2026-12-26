@@ -41,6 +41,7 @@ class Water {
 	bodyDirty = true;
 	bodyObjects = 0;
 	bodyStamp = 0;
+	labelSurface = false; // surface mode the labels were made in
 	volume = 0;
 	volume0 = 0;
 	volumeIn = 0;
@@ -102,6 +103,9 @@ class Water {
 		this.bodyIn = new Float32Array(this.W * this.W);
 		this.bodyOut = new Float32Array(this.W * this.W);
 		this.stack = new Int32Array(this.W * this.W);
+		// Free surface: one level per body. `wet` is shared with it; with the surface off every non-solid cell is wet.
+		this.surfaces = new FreeSurface(N, this.W, this.fluid, this.solid);
+		this.wet = this.surfaces.wet;
 		this.reset();
 	}
 
@@ -127,12 +131,10 @@ class Water {
 		this.sMax = this.divMax = this.sourceCurrent = this.sinkCurrent = this.correction = this.time = 0;
 		this.sub = 0;
 		this.dt = 0;
-		let volume = 0;
-		for (let y = 1; y <= this.N; y++)
-			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!this.solid[i]) volume++;
-		this.volume = this.volume0 = volume;
+		this.labelObjects(true);
+		this.volume = this.volume0 = this.surfaces.totalVolume();
 		this.volumeIn = this.volumeOut = 0;
-		this.mass = this.mass0 = volume;
+		this.mass = this.mass0 = this.volume;
 		this.massIn = this.massOut = 0;
 	}
 
@@ -156,9 +158,11 @@ class Water {
 			}
 		}
 		// Objects do not move between ticks: only a new wall or a painted object needs a new label pass.
-		if (changed || objects !== this.bodyObjects || stamp !== this.bodyStamp) this.bodyDirty = true;
+		if (changed || objects !== this.bodyObjects || stamp !== this.bodyStamp || this.labelSurface !== Boolean(this.par.surface)) this.bodyDirty = true;
 		this.bodyObjects = objects;
 		this.bodyStamp = stamp;
+		// Painting, statistics and the probe read `wet`, so it has to follow the walls at once.
+		if (this.bodyDirty) this.labelObjects();
 	}
 
 	/** Advance one fixed tick without allocating. */
@@ -197,8 +201,12 @@ class Water {
 			a = this.T;
 			this.T = this.T1;
 			this.T1 = a;
-			this.volumeIn += this.sourceCurrent * this.dt;
-			this.volumeOut += this.sinkCurrent * this.dt;
+		}
+		// Flow rates do not change within a tick, so the volume of a tick is counted once.
+		if (this.par.surface) this.exchangeVolume();
+		else {
+			this.volumeIn += this.sourceCurrent * TICK;
+			this.volumeOut += this.sinkCurrent * TICK;
 		}
 		// Upwind advection of a sharp thermal front seeds a wavelength-2 (checkerboard)
 		// temperature oscillation. This conservative exchange damps that mode without
@@ -279,11 +287,14 @@ class Water {
 		this.measureCurrents();
 	}
 
-	/** Label bodies and objects once per map change: a click or a wall, never a tick. */
-	labelObjects() {
+	/** Label bodies and objects once per map change: a click or a wall, never a tick. A refill starts every body full. */
+	labelObjects(refill = false) {
 		this.bodyIn.fill(0);
 		this.bodyOut.fill(0);
-		this.labelFluid();
+		this.surfaces.capture();
+		this.surfaces.relabel(this.labelFluid(), this.par.surface && !refill);
+		this.labelSurface = Boolean(this.par.surface);
+		this.volume = this.mass = this.surfaces.totalVolume();
 		// A click is one group, so a single clicked cell pulls as hard as a scene block.
 		this.sinkCount = this.labelGroups(SINK, this.sinkGroup, this.sinkSize, this.bodyOut);
 		this.sourceCount = this.labelGroups(SOURCE, this.srcGroup, this.srcSize, this.bodyIn);
@@ -332,6 +343,16 @@ class Water {
 				}
 			}
 		return bodies;
+	}
+
+	/** Source and sink volume of the tick, each body within its own capacity and content. */
+	exchangeVolume() {
+		const surfaces = this.surfaces, amount = Math.max(0, this.par.sinkSource ?? 0);
+		surfaces.exchange(this.bodyIn, this.bodyOut, Math.min(amount, MAX_FLOW), this.deplete);
+		this.volumeIn += surfaces.inflow;
+		this.volumeOut += surfaces.outflow;
+		this.sourceCurrent = surfaces.inflow / TICK;
+		this.sinkCurrent = surfaces.outflow / TICK;
 	}
 
 	/** Flood fill one object kind into `group`, writing each group's cell count into `size`. */
@@ -396,8 +417,9 @@ class Water {
 			}
 	}
 
-	/** Split the finished q field into what enters and what leaves, for the status line. */
+	/** Split the finished q field into what enters and what leaves, for the status line. A surface reports the volume it accepted instead. */
 	measureCurrents() {
+		if (this.par.surface) return;
 		const { N, W, q } = this;
 		let inflow = 0, outflow = 0;
 		for (let y = 1; y <= N; y++)
@@ -660,29 +682,42 @@ class Water {
 
 	/** Statistics used by colour ranges, the probe and the divergence readout. */
 	statistics() {
-		const { N, W, T, p, u, v, q, solid } = this;
+		const { N, W, T, p, u, v, q, wet } = this;
 		let pLo = Infinity, pHi = -Infinity, tLo = Infinity, tHi = -Infinity;
-		let sumP = 0, sumP2 = 0, sumT = 0, fluid = 0, divMax = 0, speed = 0;
+		let sumP = 0, sumP2 = 0, sumT = 0, count = 0, divMax = 0, speed = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i]) continue;
+				if (!wet[i]) continue;
 				const pv = p[i], tv = T[i];
 				pLo = Math.min(pLo, pv); pHi = Math.max(pHi, pv);
 				tLo = Math.min(tLo, tv); tHi = Math.max(tHi, tv);
-				sumP += pv; sumP2 += pv * pv; sumT += tv; fluid++;
+				sumP += pv; sumP2 += pv * pv; sumT += tv; count++;
 				const error = Math.abs(u[i] - u[i - 1] + v[i] - v[i - W] - q[i]);
 				if (error > divMax) divMax = error;
 				speed = Math.max(speed, Math.abs(u[i]), Math.abs(v[i]));
 			}
-		if (fluid) {
-			this.pMin = pLo; this.pMax = pHi; this.pMean = sumP / fluid;
-			this.pDev = Math.sqrt(Math.max(0, sumP2 / fluid - this.pMean * this.pMean));
-			this.tMin = tLo; this.tMax = tHi; this.tMean = sumT / fluid;
+		if (count) {
+			this.pMin = pLo; this.pMax = pHi; this.pMean = sumP / count;
+			this.pDev = Math.sqrt(Math.max(0, sumP2 / count - this.pMean * this.pMean));
+			this.tMin = tLo; this.tMax = tHi; this.tMean = sumT / count;
 		}
 		this.sMax = speed;
 		this.divMax = divMax;
-		this.volume = fluid;
-		this.mass = fluid;
+		this.volume = this.surfaces.totalVolume();
+		this.mass = this.volume;
+	}
+
+	/** Share of cell i under the water, 0 to 1: the probe reads it in the surface row. */
+	submerged(i) {
+		return this.surfaces.fraction(i, Math.floor(i / this.W) - 1);
+	}
+
+	/** Put the water level of the body holding `cell` at row `row`: rows from there down are water. */
+	setLevel(cell, row) {
+		const b = this.fluid[cell];
+		if (!b) return;
+		this.surfaces.place(b, this.surfaces.volumeBelow(b, row));
+		this.volume = this.mass = this.surfaces.totalVolume();
 	}
 
 	clearCells() {

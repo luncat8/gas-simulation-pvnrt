@@ -8,7 +8,7 @@ const { load } = require("../experiments/load.js");
 
 const {
 	Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, WALL, DEFAULTS, SCENES, loadScene,
-	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE, GRAVITY,
+	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE, GRAVITY, AIR_COLOR, paintField,
 } = load("water");
 
 const index = (g, x, y) => (y + 1) * g.W + x + 1;
@@ -415,5 +415,164 @@ describe("water editing", () => {
 		g.clearCells();
 		assert.equal(g.type[source], 0);
 		assert.equal(g.type[sink], 0);
+	});
+});
+
+describe("free surface", () => {
+	const surfaceWorld = (N = 16, par = {}) => world(N, { surface: true, depletion: 0, ...par });
+	const bodyOf = (g, x, y) => g.fluid[index(g, x, y)];
+	const wetRows = (g) => {
+		const rows = new Set();
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) if (g.wet[index(g, x, y)]) rows.add(y);
+		return [...rows].sort((a, b) => a - b);
+	};
+	const wetCount = (g) => cells(g).filter((i) => g.wet[i]).length;
+	const wall = (g, x, y0, y1) => { for (let y = y0; y < y1; y++) g.type[index(g, x, y)] = SOLID; g.markSolid(); };
+
+	it("puts a level at the volume of a closed tank, cell by cell", () => {
+		const g = surfaceWorld();
+		g.setLevel(index(g, 0, 0), 8);
+		assert.equal(g.volume, 8 * 16);
+		assert.equal(wetCount(g), 8 * 16);
+		assert.deepEqual(wetRows(g), [8, 9, 10, 11, 12, 13, 14, 15]);
+		assert.equal(g.submerged(index(g, 5, 7)), 0);
+		assert.equal(g.submerged(index(g, 5, 8)), 1);
+	});
+
+	it("gives a fractional level from a fractional volume", () => {
+		const g = surfaceWorld();
+		g.setLevel(index(g, 0, 0), 8);
+		g.surfaces.place(bodyOf(g, 0, 0), 8 * 16 + 8);
+		assert.ok(Math.abs(g.surfaces.level[bodyOf(g, 0, 0)] - 7.5) < 1e-12);
+		assert.ok(Math.abs(g.submerged(index(g, 5, 7)) - 0.5) < 1e-12);
+		assert.equal(g.submerged(index(g, 5, 6)), 0);
+	});
+
+	it("keeps the volume and the level of a still closed tank for 60 s", () => {
+		const g = surfaceWorld(16, { gravity: true });
+		g.setLevel(index(g, 0, 0), 6);
+		const volume = g.volume, rows = wetRows(g).join();
+		run(g, 3600);
+		assert.ok(Math.abs(g.volume - volume) < 1e-9, `volume ${volume} -> ${g.volume}`);
+		assert.equal(wetRows(g).join(), rows);
+		assert.ok(finite(g));
+	});
+
+	it("raises the level at the source rate and lowers it at the sink rate", () => {
+		const up = surfaceWorld(16, { sinkSource: 6 });
+		up.setLevel(index(up, 0, 0), 8);
+		up.type[index(up, 3, 3)] = SOURCE;
+		up.markSolid();
+		run(up, 60);
+		assert.ok(Math.abs(up.volume - (128 + 6)) < 1e-9, `volume ${up.volume}`);
+		assert.ok(Math.abs(up.volumeIn - 6) < 1e-9 && up.volumeOut === 0);
+		assert.ok(Math.abs(up.sourceCurrent - 6) < 1e-9 && up.sinkCurrent === 0);
+		const down = surfaceWorld(16, { sinkSource: 6 });
+		down.setLevel(index(down, 0, 0), 8);
+		down.type[index(down, 3, 3)] = SINK;
+		down.markSolid();
+		run(down, 60);
+		assert.ok(Math.abs(down.volume - (128 - 6)) < 1e-9, `volume ${down.volume}`);
+		assert.ok(Math.abs(down.sinkCurrent - 6) < 1e-9 && down.sourceCurrent === 0);
+	});
+
+	it("keeps a body flat when its own source and sink balance", () => {
+		const g = surfaceWorld(16, { sinkSource: 6 });
+		g.setLevel(index(g, 0, 0), 8);
+		g.type[index(g, 3, 3)] = SOURCE;
+		g.type[index(g, 12, 12)] = SINK;
+		g.markSolid();
+		run(g, 60);
+		assert.ok(Math.abs(g.volume - 128) < 1e-9, `volume ${g.volume}`);
+		assert.ok(Math.abs(g.volumeIn - g.volumeOut) < 1e-9);
+	});
+
+	it("accepts only what fits in a full body", () => {
+		const g = surfaceWorld(16, { sinkSource: 6 });
+		g.type[index(g, 3, 3)] = SOURCE;
+		g.markSolid();
+		run(g, 10);
+		assert.equal(g.volume, 256);
+		assert.equal(g.volumeIn, 0);
+		assert.equal(g.sourceCurrent, 0);
+	});
+
+	it("books volume exactly: start + in - out, drain over wet cells only", () => {
+		const g = surfaceWorld(16, { sinkSource: 4, depletion: 0.5 });
+		g.setLevel(index(g, 0, 0), 8);
+		g.type[index(g, 3, 3)] = SOURCE;
+		g.type[index(g, 12, 12)] = SINK;
+		g.markSolid();
+		const start = g.volume;
+		g.step();
+		let drainWet = 0;
+		for (const i of cells(g)) if (g.wet[i]) drainWet += g.deplete[i];
+		assert.ok(drainWet > 0 && g.deplete[index(g, 3, 3)] === 0);
+		assert.ok(Math.abs(g.sinkCurrent - (4 + drainWet)) < 1e-6, `out ${g.sinkCurrent}`);
+		run(g, 120);
+		assert.ok(Math.abs(g.volume - (start + g.volumeIn - g.volumeOut)) < 1e-9, `balance ${g.volume}`);
+	});
+
+	it("splits a body with a wall through its water and keeps the volume", () => {
+		const g = surfaceWorld();
+		g.setLevel(index(g, 0, 0), 8);
+		wall(g, 8, 0, 16);
+		assert.ok(Math.abs(g.volume - 128) < 1e-9, `volume ${g.volume}`);
+		const left = bodyOf(g, 2, 15), right = bodyOf(g, 12, 15);
+		assert.notEqual(left, right);
+		const levelLeft = g.surfaces.level[left], levelRight = g.surfaces.level[right];
+		assert.ok(Math.abs(levelLeft - levelRight) < 1e-9, `levels ${levelLeft} ${levelRight}`);
+		assert.ok(levelLeft < 8, "the remaining water rises");
+	});
+
+	it("equalises two bodies when the barrier between them is removed", () => {
+		const g = surfaceWorld();
+		wall(g, 8, 0, 16);
+		g.setLevel(index(g, 2, 0), 8);
+		g.setLevel(index(g, 12, 0), 16);
+		assert.equal(g.surfaces.totalVolume(), 64);
+		for (let y = 0; y < 16; y++) g.type[index(g, 8, y)] = 0;
+		g.markSolid();
+		assert.ok(Math.abs(g.volume - 64) < 1e-9);
+		assert.ok(Math.abs(g.submerged(index(g, 2, 11))) < 1e-9 && g.submerged(index(g, 2, 12)) === 1);
+		assert.ok(Math.abs(g.submerged(index(g, 12, 11))) < 1e-9 && g.submerged(index(g, 12, 12)) === 1);
+	});
+
+	it("keeps every non-solid cell wet with the surface off", () => {
+		const g = world(16);
+		wall(g, 8, 4, 12);
+		for (const i of cells(g)) assert.equal(g.wet[i], g.solid[i] ? 0 : 1);
+		assert.equal(g.volume, cells(g).filter((i) => !g.solid[i]).length);
+	});
+
+	it("paints cells above the level as air in every liquid view", () => {
+		const g = surfaceWorld();
+		g.setLevel(index(g, 0, 0), 8);
+		const pixels = new Uint32Array(16 * 16), extent = { min: 0, max: 0 };
+		for (const mode of ["pressure", "speed", "direction", "temperature", "friction", "ground"]) {
+			paintField(mode, g, { lo: 0, hi: 1 }, pixels, extent);
+			assert.equal(pixels[2 * 16 + 3], AIR_COLOR, `${mode} above the level`);
+			assert.notEqual(pixels[12 * 16 + 3], AIR_COLOR, `${mode} under the level`);
+		}
+	});
+});
+
+describe("U-tube scene", () => {
+	it("starts with a partial left level and an empty right chamber, then one level after the barrier opens", () => {
+		const g = new Water(64, { ...DEFAULTS });
+		loadScene(g, "utube");
+		assert.equal(g.par.surface, true);
+		const left = index(g, 16, 40), right = index(g, 48, 40);
+		assert.ok(g.wet[index(g, 16, 30)] && !g.wet[index(g, 16, 20)], "left level at row 22");
+		assert.equal(g.submerged(right), 0);
+		const before = g.volume;
+		run(g, 120);
+		assert.ok(Math.abs(g.volume - before) < 1e-6, `volume ${before} -> ${g.volume}`);
+		assert.notEqual(g.fluid[left], g.fluid[right]);
+		for (let y = 0; y < 64; y++) g.fric[index(g, 32, y)] = 0;
+		g.markSolid();
+		assert.equal(g.fluid[left], g.fluid[right]);
+		assert.ok(Math.abs(g.volume - before) < 1e-6);
+		assert.ok(finite(g));
 	});
 });

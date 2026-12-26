@@ -15,6 +15,8 @@ function probeCell() {
 		speed: Math.hypot(vx, vy),
 		angle: ((Math.atan2(-vy, vx) * 180) / Math.PI + 360) % 360,
 		wall: Boolean(g.solid[i]),
+		air: liquid && !g.wet[i] && !g.solid[i],
+		submerged: liquid ? g.submerged(i) : 1,
 		friction: g.par.fricOn ? g.fric[i] * g.par.fricRate : 0,
 		ground: g.ground[i],
 		held: Boolean(g.held[i]),
@@ -32,10 +34,13 @@ function setupStatus() {
 		const g = run.gas, c = probeCell(), liquid = Boolean(g.liquid);
 		if (c) {
 			const kind = (c.wall ? ", wall" : "") + (c.object ? `, ${c.object}` : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
-			if (liquid) {
+			if (liquid && c.air) {
+				setText(probeEl, `Cell ${c.x}, ${c.y}${kind}: air above the water level`);
+			} else if (liquid) {
+				const part = c.submerged < 1 ? `, ${Math.round(100 * c.submerged)}% under the surface` : "";
 				setText(
 					probeEl,
-					`Cell ${c.x}, ${c.y}${kind}: relative pressure ${fmt(c.P)} arb. (projection potential), density 1, ${fmt(c.T)} K, ` +
+					`Cell ${c.x}, ${c.y}${kind}${part}: relative pressure ${fmt(c.P)} arb. (projection potential), density 1, ${fmt(c.T)} K, ` +
 					`${fmt(c.speed)} cells/s at ${c.angle.toFixed(0)}°, friction ${fmt(c.friction)}, ground ${fmt(c.ground)} K${c.held ? " held" : ""}`,
 				);
 			} else {
