@@ -21,6 +21,13 @@ class Pointer {
 		return panel.mode === "ground" ? panel.tool : panel.mode;
 	}
 
+	activate(panel) {
+		if (this.active === panel) return;
+		if (this.active) this.active.canvas.classList.remove("active");
+		this.active = panel;
+		panel.canvas.classList.add("active");
+	}
+
 	attach(panel) {
 		const { canvas } = panel;
 		const place = (e) => {

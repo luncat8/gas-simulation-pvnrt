@@ -14,6 +14,7 @@ const perf = new PerfMeter();
 const pointer = new Pointer();
 const renderer = new CanvasRenderer();
 const views = setupPanels($("views-container"));
+pointer.activate(views[1]);
 setupPlayback();
 setupHeader();
 setupOutdoors();

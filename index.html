@@ -45,8 +45,12 @@
 			</span>
 				<span class="check-with-note">
 					<label class="check">
-						<input type="checkbox" id="opt-tracers" />
 						Flow tracers
+						<select class="tracer-select" id="opt-tracers" aria-label="Flow tracers">
+							<option value="active">Active canvas</option>
+							<option value="all">All canvases</option>
+							<option value="off">Disabled</option>
+						</select>
 					</label>
 					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
 				</span>

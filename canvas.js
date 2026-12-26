@@ -60,7 +60,8 @@ class CanvasRenderer {
 		this.roofs(ctx, dpr / scale);
 		if (mode === "ground") this.outline(ctx, run.marks.rim, dpr / scale);
 		ctx.setTransform(1, 0, 0, 1, 0, 0);
-		if (run.tracers) run.particles.draw(ctx, scale, dpr);
+		const showTracers = run.tracers === "all" || (run.tracers === "active" && pointer.active === panel);
+		if (showTracers) run.particles.draw(ctx, scale, dpr);
 
 		ctx.setTransform(scale, 0, 0, scale, 0, 0);
 		ctx.fillStyle = "#000";

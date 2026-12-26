@@ -15,6 +15,7 @@ const views = [
 	...setupPanels($("view-build"), [{ mode: "temperature", tools: true }]),
 	...setupPanels($("view-watch"), [{ mode: "speed", tools: false }, { mode: "pressure", tools: false }]),
 ];
+pointer.activate(views[0]);
 setupPlayback();
 setupOutdoors();
 setupPalette(house, builder);

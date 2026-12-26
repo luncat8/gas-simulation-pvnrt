@@ -7,7 +7,7 @@ function setupPlayback() {
 	const pauseBtn = $("run-pause");
 	const stepBtn = $("run-step");
 	const restartBtn = $("run-restart");
-	const tracersCheck = $("opt-tracers");
+	const tracersSelect = $("opt-tracers");
 	const tracerHint = $("tracer-hint");
 
 	let sceneBtns = [];
@@ -33,15 +33,15 @@ function setupPlayback() {
 	pauseBtn.addEventListener("click", () => run.setPaused(!run.paused));
 	stepBtn.addEventListener("click", () => run.tick());
 	restartBtn.addEventListener("click", () => run.restart());
-	tracersCheck.addEventListener("change", () => run.setTracers(tracersCheck.checked));
+	tracersSelect.addEventListener("change", () => run.setTracers(tracersSelect.value));
 
 	const sync = () => {
 		for (const { id, btn } of sceneBtns) btn.setAttribute("aria-pressed", String(run.scene === id));
 		for (const { v, btn } of speedBtns) btn.setAttribute("aria-pressed", String(run.speed === v));
 		setText(pauseBtn, run.paused ? "Play" : "Pause");
 		stepBtn.disabled = !run.paused;
-		tracersCheck.checked = run.tracers;
-		tracerHint.hidden = !run.tracers;
+		tracersSelect.value = run.tracers;
+		tracerHint.hidden = run.tracers === "off";
 	};
 
 	sync();

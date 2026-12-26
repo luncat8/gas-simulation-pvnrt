@@ -8,7 +8,7 @@ const HISTORY = { mean: 0, min: 1, max: 2, pin: 3, route: 4, per: 6 };
 class Run {
 	paused = false;
 	speed = 1;
-	tracers = false;
+	tracers = "active";
 	pin = null;
 	pinning = false;
 	routes = [];
@@ -132,8 +132,8 @@ class Run {
 		this.emit("change");
 	}
 
-	setTracers(on) {
-		this.tracers = on;
+	setTracers(mode) {
+		this.tracers = mode;
 		this.particles.reset();
 		this.emit("change");
 	}
@@ -220,7 +220,7 @@ class Run {
 		g.step();
 		this.stepMs += performance.now() - start;
 		const dt = g.time - before;
-		if (this.tracers) this.particles.step(g, dt, this.marks.sources);
+		if (this.tracers !== "off") this.particles.step(g, dt, this.marks.sources);
 		for (let k = 0; k < this.routes.length; k++) this.routes[k].sample(g, dt);
 		this.record();
 	}
