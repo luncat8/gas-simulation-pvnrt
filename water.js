@@ -348,7 +348,7 @@ class Water {
 	/** Source and sink volume of the tick, each body within its own capacity and content. */
 	exchangeVolume() {
 		const surfaces = this.surfaces, amount = Math.max(0, this.par.sinkSource ?? 0);
-		surfaces.exchange(this.bodyIn, this.bodyOut, Math.min(amount, MAX_FLOW), this.deplete);
+		surfaces.exchange(this.bodyIn, this.bodyOut, Math.min(amount, MAX_FLOW), this.deplete, this.srcGroup, this.sinkGroup, this.srcSize, this.sinkSize);
 		this.volumeIn += surfaces.inflow;
 		this.volumeOut += surfaces.outflow;
 		this.sourceCurrent = surfaces.inflow / TICK;
@@ -714,6 +714,11 @@ class Water {
 
 	/** Put the water level of the body holding `cell` at row `row`: rows from there down are water. */
 	setLevel(cell, row) {
+		if (this.par.surface) {
+			this.surfaces.setLevelAt(cell, row);
+			this.volume = this.mass = this.surfaces.totalVolume();
+			return;
+		}
 		const b = this.fluid[cell];
 		if (!b) return;
 		this.surfaces.place(b, this.surfaces.volumeBelow(b, row));

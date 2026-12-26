@@ -576,3 +576,27 @@ describe("U-tube scene", () => {
 		assert.ok(finite(g));
 	});
 });
+
+describe("Tank scene (0.6.3 water components)", () => {
+	it("starts with separate chambers below a half-height divider, then overflows from source chamber to sink chamber", () => {
+		const g = new Water(64, { ...DEFAULTS });
+		loadScene(g, "tank");
+		assert.equal(g.par.surface, true);
+		const left = index(g, 16, 50), right = index(g, 48, 50);
+		assert.ok(g.wet[left], "left chamber starts with water");
+		assert.equal(g.wet[right], 0, "right chamber starts empty");
+		assert.equal(g.submerged(index(g, 16, 30)), 0, "left level starts below divider top");
+		const startVol = g.volume;
+		// Before overflow: source adds water to left chamber while right remains dry.
+		run(g, 60);
+		assert.ok(g.volume > startVol, "volume rises from source");
+		assert.equal(g.wet[right], 0, "right chamber still dry before overflow");
+		assert.equal(g.volumeOut, 0, "sink has not drained before overflow");
+		// Run until water overflows past the divider top (row 32) into the right chamber.
+		run(g, 1200);
+		assert.ok(g.wet[right], "water overflows into the sink chamber");
+		assert.ok(g.volumeOut > 0, "sink drains after overflow");
+		assert.ok(Math.abs(g.volume - (startVol + g.volumeIn - g.volumeOut)) < 1e-6, `volume balance ${g.volume}`);
+		assert.ok(finite(g));
+	});
+});
