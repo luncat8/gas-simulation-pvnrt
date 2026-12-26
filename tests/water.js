@@ -469,7 +469,7 @@ describe("free surface", () => {
 		assert.ok(Math.abs(up.sourceCurrent - 6) < 1e-9 && up.sinkCurrent === 0);
 		const down = surfaceWorld(16, { sinkSource: 6 });
 		down.setLevel(index(down, 0, 0), 8);
-		down.type[index(down, 3, 3)] = SINK;
+		down.type[index(down, 3, 12)] = SINK;
 		down.markSolid();
 		run(down, 60);
 		assert.ok(Math.abs(down.volume - (128 - 6)) < 1e-9, `volume ${down.volume}`);
@@ -579,24 +579,43 @@ describe("U-tube scene", () => {
 
 describe("Tank scene (0.6.3 water components)", () => {
 	it("starts with separate chambers below a half-height divider, then overflows from source chamber to sink chamber", () => {
-		const g = new Water(64, { ...DEFAULTS });
+		const g = new Water(16, { ...DEFAULTS });
 		loadScene(g, "tank");
 		assert.equal(g.par.surface, true);
-		const left = index(g, 16, 50), right = index(g, 48, 50);
+		const left = index(g, 4, 14), right = index(g, 12, 14);
 		assert.ok(g.wet[left], "left chamber starts with water");
 		assert.equal(g.wet[right], 0, "right chamber starts empty");
-		assert.equal(g.submerged(index(g, 16, 30)), 0, "left level starts below divider top");
+		assert.equal(g.submerged(index(g, 4, 5)), 0, "left level starts below divider top");
 		const startVol = g.volume;
 		// Before overflow: source adds water to left chamber while right remains dry.
-		run(g, 60);
+		run(g, 30);
 		assert.ok(g.volume > startVol, "volume rises from source");
 		assert.equal(g.wet[right], 0, "right chamber still dry before overflow");
 		assert.equal(g.volumeOut, 0, "sink has not drained before overflow");
-		// Run until water overflows past the divider top (row 32) into the right chamber.
-		run(g, 1200);
+		// Run until the source chamber fills to the divider top (row 8) and spills into the right chamber,
+		// then the pool rises until it reaches the sink (rows 12+) and the sink drains.
+		run(g, 400);
 		assert.ok(g.wet[right], "water overflows into the sink chamber");
 		assert.ok(g.volumeOut > 0, "sink drains after overflow");
 		assert.ok(Math.abs(g.volume - (startVol + g.volumeIn - g.volumeOut)) < 1e-6, `volume balance ${g.volume}`);
+		assert.ok(finite(g));
+	});
+
+	it("shares one level across the divider once the crest is topped", () => {
+		const g = world(16, { surface: true, depletion: 0, sinkSource: 6 });
+		for (let y = 8; y < 16; y++) g.type[index(g, 8, y)] = SOLID;
+		g.markSolid();
+		g.type[index(g, 4, 12)] = SOURCE;
+		g.setLevel(index(g, 4, 12), 9);
+		const start = g.volume;
+		run(g, 60);
+		assert.equal(g.surfaces.bodies, 1, "single body fills the left chamber to the brim");
+		run(g, 1000);
+		assert.equal(g.surfaces.bodies, 1, "one shared body once both chambers sit at the crest");
+		assert.ok(g.surfaces.level[1] < 8, `shared level below the divider top, got ${g.surfaces.level[1]}`);
+		assert.ok(g.wet[index(g, 14, 9)] && g.wet[index(g, 1, 9)], "both chambers wet at the shared level");
+		assert.equal(g.volumeOut, 0, "no sink drains in this scene");
+		assert.ok(Math.abs(g.volume - (start + g.volumeIn - g.volumeOut)) < 1e-9, `balance ${g.volume}`);
 		assert.ok(finite(g));
 	});
 });
