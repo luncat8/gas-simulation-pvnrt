@@ -77,7 +77,11 @@ function setupInsights() {
 	});
 
 	const routeRows = [];
+	let builtRoutes = null;
 	const syncRouteRows = () => {
+		// Settings changes emit "change" constantly while dragging: rebuilding the table for the same routes would churn the DOM for nothing.
+		if (builtRoutes === run.routes) return;
+		builtRoutes = run.routes;
 		const has = run.routes.length > 0;
 		cardHistory.classList.toggle("card-wide", !has);
 		cardRoutes.hidden = !has;

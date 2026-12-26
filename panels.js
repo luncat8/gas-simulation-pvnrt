@@ -266,7 +266,7 @@ function setupPanels(container, views) {
 				setText(srcPUnit, liquid ? "cell vol/s" : "kPa");
 				srcPInput.disabled = liquid;
 				srcPInput.title = liquid ? "Sum of all source inflow" : "";
-				syncNum(srcPInput, liquid ? g.sourceCurrent : par.srcP);
+				syncNum(srcPInput, liquid ? +(g.sourceCurrent.toFixed(2)) : par.srcP);
 				syncNum(srcTInput, par.srcT);
 			} else if (mode === "friction") {
 				rateSlider.value = String(par.fricRate);
@@ -293,7 +293,14 @@ function setupPanels(container, views) {
 			updateTools();
 			updateLegend();
 		};
-		picker.addEventListener("change", () => panel.show(picker.value));
+		picker.addEventListener("change", () => {
+			pointer.activate(panel);
+			panel.show(picker.value);
+		});
+		// Any interaction in a view makes it the active one. A scene changing views on load calls
+		// panel.show programmatically and must not steal it, so activation lives on the events, not in show.
+		section.addEventListener("pointerdown", () => pointer.activate(panel));
+		section.addEventListener("focusin", () => pointer.activate(panel));
 		swap0.addEventListener("click", () => {
 			panel.swap = false;
 			updateTools();
@@ -331,7 +338,7 @@ function setupPanels(container, views) {
 		run.on("change", updateTools);
 		// The source current moves with every sink and source painted, so keep it live but cheap.
 		if (tools) run.on("hud", () => {
-			if (run.gas.liquid && !toolsPressure.hidden) syncNum(srcPInput, run.gas.sourceCurrent);
+			if (run.gas.liquid && !toolsPressure.hidden) syncNum(srcPInput, +(run.gas.sourceCurrent.toFixed(2)));
 		});
 		run.on("hud", updateLegend);
 		// A solver switch relabels the pickers and swaps the pressure palette.

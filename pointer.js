@@ -11,6 +11,7 @@ class Pointer {
 	constructor() {
 		run.on("load", () => {
 			this.stroke = null;
+			this.hover = null; // hover coordinates belong to the grid just replaced
 		});
 	}
 
@@ -35,6 +36,7 @@ class Pointer {
 			return { x: (e.clientX - r.left) * s, y: (e.clientY - r.top) * s };
 		};
 		const down = (e) => {
+			this.activate(panel);
 			if (e.button !== 0 && e.button !== 2) return;
 			if (!panel.tools) return;
 			const { x, y } = place(e);

@@ -4,6 +4,7 @@
 const COUNT = 1000;
 const FROM_SOURCES = 300; // the first ones start at a source, to show where the injected gas goes
 const STREAK = 0.1; // s of travel shown behind each particle on the 64 grid
+const MAX_STREAK = 4; // cells on the 64 grid: longest tail shown, however fast the gas moves
 const HOP = 0.6; // cells a particle may move per integration step
 
 /** Massless tracers carried by the gas. They read the velocity field and never affect it. */
@@ -31,7 +32,7 @@ class Particles {
 	/** Move every tracer by dt. `sources` are the cell indices of the source cells. */
 	step(g, dt, sources) {
 		const { x, y, life, wait, tail, vel } = this, { N, W, type, solid } = g;
-		const edge = N - 0.001, streak = (STREAK * N) / 64;
+		const edge = N - 0.001, streak = (STREAK * N) / 64, maxTail = (MAX_STREAK * N) / 64, maxTail2 = maxTail * maxTail;
 		for (let k = 0; k < COUNT; k++) {
 			if (wait[k] > 0) {
 				wait[k] -= dt;
@@ -52,8 +53,15 @@ class Particles {
 			}
 			x[k] = X;
 			y[k] = Y;
-			tail[2 * k] = X - vel[0] * streak - 0.01; // never zero length, so still gas shows a dot
-			tail[2 * k + 1] = Y - vel[1] * streak;
+			let tx = vel[0] * streak, ty = vel[1] * streak;
+			const len2 = tx * tx + ty * ty;
+			if (len2 > maxTail2) {
+				const scale = maxTail / Math.sqrt(len2);
+				tx *= scale;
+				ty *= scale;
+			}
+			tail[2 * k] = X - tx - 0.01; // never zero length, so still gas shows a dot
+			tail[2 * k + 1] = Y - ty;
 			const i = ((Y | 0) + 1) * W + (X | 0) + 1;
 			if (type[i] === SINK || solid[i]) life[k] = 0; // swallowed, or born in a wall
 		}

@@ -31,10 +31,12 @@
 - Gravity keeps real fluxes in a settled box, so float32 state rounding shows as mass drift: ~4 ppm after 80 s of seep, unchanged at 160 s (rounding noise, not a leak — a leak grows linearly). Tolerances in gravity tests: 1e-6 momentum on, 1e-4 with seep legs.
 - A constant-pressure blob (n halved, T doubled, or the reverse) leaves p untouched, so with gravity off it does not move at all and the control shift is exactly zero. In seep the hot blob's rise is non-monotonic for the first ~40 s (re-equilibration after insertion); measure from 60 s on.
 - `step_*_heap_numbers` in the bench logs is machine-dependent: the base commit also measures 228/456 in this sandbox against 0/0 committed. Only the `*_hash` keys compare across machines.
+- Except `vertical_*_state_hash`: those in `experiments/logs/*.log` do not reproduce at the commit that ships them, verified with the solver files untouched (gas vertical 256, water vertical 64 and 256 differ; every other hash matches root and water). Renew the baselines before trusting those four.
 - Water `volume0` counts scene walls: `settle()` snapshots it before the scene builder adds them. Compare volume against a post-step capture, not `volume0`.
 
 ## Page
 
+- `pointer.activate()` was called only at boot (`main.js`, `build.js`), so the active canvas, its outline and the "Active canvas" tracers never followed the user. When a state never changes, grep the setter's call sites before debugging the state.
 - Colour ranges that follow a daily cycle make steady rooms change colour. Ranges with day and night on hold the whole day.
 - Look at the page at 1280x720 to 1440x800: a view is only 304 px wide there, which leaves 120 px for its name beside the legend.
 - No browser in the sandbox: `npm i puppeteer-core @sparticuz/chromium` in `/tmp`, unpack its `al2023`, `fonts` and `swiftshader` archives, set `LD_LIBRARY_PATH` to the `lib` folder of `al2023` in every shell call. Copy the fonts to `/tmp/fonts` and set `FONTCONFIG_PATH` to it, and `HOME` to a writable folder, otherwise the page crashes with "Navigating frame was detached". It opens `file://` pages.
