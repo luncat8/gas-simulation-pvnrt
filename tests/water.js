@@ -19,6 +19,17 @@ const cells = (g) => {
 };
 const total = (g, a, where = cells(g)) => where.reduce((sum, i) => sum + a[i], 0);
 const finite = (g) => [g.T, g.p, g.u, g.v].every((a) => a.every(Number.isFinite));
+const residual = (g) => {
+	let sum = 0, max = 0, count = 0;
+	for (let y = 1; y < g.N - 1; y++) for (let x = 1; x < g.N - 1; x++) {
+		const i = index(g, x, y);
+		if (g.solid[i] || g.solid[i - 1] || g.solid[i + 1] || g.solid[i - g.W] || g.solid[i + g.W]) continue;
+		const avg = (g.T[i - 1] + g.T[i + 1] + g.T[i - g.W] + g.T[i + g.W]) * 0.25;
+		const d = Math.abs(g.T[i] - avg);
+		sum += d; max = Math.max(max, d); count++;
+	}
+	return { mean: count ? sum / count : 0, max };
+};
 const run = (g, ticks) => { for (let k = 0; k < ticks; k++) g.step(); };
 const hash = (a) => createHash("md5").update(Buffer.from(a.buffer)).digest("hex");
 
@@ -166,9 +177,9 @@ describe("sink and source objects", () => {
 });
 
 describe("water invariants", () => {
-	for (const momentum of [true, false]) {
-		it(`conserves passive temperature in a closed box, momentum=${momentum}`, () => {
-			const g = world(16, { momentum, depletion: 0, conduct: 0.1, viscosity: 0.05 });
+	for (const momentum of [true, false]) for (const gravity of [false, true]) {
+		it(`conserves temperature in a closed box, momentum=${momentum}, gravity=${gravity}`, () => {
+			const g = world(16, { momentum, gravity, depletion: 0, conduct: 0.1, viscosity: 0.05 });
 			const where = cells(g);
 			for (const i of where) g.T[i] = 300 + (i % 17) * 10;
 			const before = total(g, g.T, where);
@@ -176,9 +187,72 @@ describe("water invariants", () => {
 			const after = total(g, g.T, where);
 			assert.ok(Math.abs(after / before - 1) < 1e-6, `${before} -> ${after}`);
 			assert.ok(finite(g));
-			assert.equal(g.divMax, 0);
+			if (gravity) assert.ok(g.divMax < 0.1, `divergence ${g.divMax}`);
+			else assert.equal(g.divMax, 0);
 		});
 	}
+
+	it("keeps heat inside each disconnected closed body", () => {
+		const g = world(16, { gravity: true, depletion: 0, soak: 0, conduct: 0, viscosity: 0 });
+		for (let y = 0; y < g.N; y++) g.type[index(g, 8, y)] = SOLID;
+		g.markSolid();
+		const left = [], right = [];
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) {
+			const i = index(g, x, y);
+			if (g.solid[i]) continue;
+			(x < 8 ? left : right).push(i);
+			g.T[i] = (x < 8 ? 300 : 400) + (x % 5) * 3 + (y % 7) * 2;
+		}
+		const before = [total(g, g.T, left), total(g, g.T, right)];
+		run(g, 300);
+		const after = [total(g, g.T, left), total(g, g.T, right)];
+		for (let k = 0; k < 2; k++) assert.ok(Math.abs(after[k] / before[k] - 1) < 2e-6, `body ${k}: ${before[k]} -> ${after[k]}`);
+		assert.ok(finite(g));
+	});
+
+	it("does not let a source in one body disturb another closed body", () => {
+		const g = world(16, { gravity: true, depletion: 0, soak: 0, conduct: 0, viscosity: 0, sinkSource: 2 });
+		for (let y = 0; y < g.N; y++) g.type[index(g, 8, y)] = SOLID;
+		g.type[index(g, 12, 3)] = SOURCE;
+		g.type[index(g, 12, 12)] = SINK;
+		g.markSolid();
+		const left = [];
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) {
+			const i = index(g, x, y);
+			if (g.solid[i]) continue;
+			if (x < 8) { left.push(i); g.T[i] = 300; }
+			else g.T[i] = 400;
+		}
+		run(g, 300);
+		assert.ok(g.sourceCurrent > 0, "the other body still has its source and sink");
+		assert.ok(Math.max(...left.map((i) => g.T[i])) - Math.min(...left.map((i) => g.T[i])) < 1e-3, "closed body stays uniform");
+		assert.ok(Math.abs(total(g, g.T, left) / left.length - 300) < 1e-3, "closed body keeps its heat");
+		assert.ok(finite(g));
+	});
+
+	it("removes an alternating temperature mode without changing its mean", () => {
+		const g = world(16, { depletion: 0 });
+		for (let y = 0; y < g.N; y++) for (let x = 0; x < g.N; x++) g.T[index(g, x, y)] = T0 + ((x + y) % 2 ? 20 : -20);
+		const where = cells(g), before = total(g, g.T, where);
+		g.antiAliasT(Water.ANTIALIAS);
+		assert.ok(Math.abs(total(g, g.T, where) / before - 1) < 1e-6);
+		for (let y = 2; y < g.N - 2; y++) for (let x = 2; x < g.N - 2; x++) assert.ok(Math.abs(g.T[index(g, x, y)] - T0) < 1e-4);
+	});
+
+	it("keeps body-force and thermal-buoyancy controls independent", () => {
+		const forced = (par, temperature) => {
+			const g = world(8, { gravity: true, ...par });
+			g.dt = TICK;
+			g.buoyRef = T0;
+			g.buoyT.fill(temperature);
+			g.forces();
+			return g;
+		};
+		const off = forced({ gForce: 0 }, T0 + 100);
+		assert.ok(off.v.every((v) => v === 0));
+		const hot = forced({ buoyancy: 0 }, T0 + 100), uniform = forced({ buoyancy: 0 }, T0);
+		assert.deepEqual([...hot.v], [...uniform.v]);
+	});
 
 	it("keeps every face next to a solid wall closed", () => {
 		const g = world(16);
@@ -249,6 +323,7 @@ describe("gravity", () => {
 		const expected = 27 * g.dt * (GRAVITY * 64) / g.N;
 		assert.ok(Math.abs((bottom - top) / expected - 1) < 0.05, `span ${bottom - top} vs ${expected}`);
 		assert.ok(g.sMax < 0.02, `speed ${g.sMax}`);
+		assert.ok(g.tMax - g.tMin < 1e-3, `temperature spread ${g.tMax - g.tMin}`);
 		assert.equal(g.volume, g.volume0);
 		assert.ok(finite(g));
 	});
@@ -259,17 +334,32 @@ describe("gravity", () => {
 		assert.equal(g.par.gravity, true);
 		assert.equal(g.par.depletion, 0);
 		const volume = (run(g, 1), g.volume); // statistics refreshes it: settle counts the scene walls as fluid
-		run(g, 3599);
+		const speeds = [];
+		for (let k = 0; k < 3599; k++) {
+			if (k === 600 || k === 1800) speeds.push(g.sMax);
+			g.step();
+		}
+		speeds.push(g.sMax);
 		const floor = total(g, g.T, cells(g).filter((i) => { const y = Math.floor(i / g.W) - 1; return y >= 56 && y <= 62; })) / 500;
 		const ceiling = total(g, g.T, cells(g).filter((i) => { const y = Math.floor(i / g.W) - 1; return y >= 1 && y <= 7; })) / 500;
 		assert.ok(g.p[index(g, 32, 61)] > g.p[index(g, 32, 2)], "pressure grows downward");
-		// Boussinesq buoyancy drives convection: the liquid is in motion and the heated floor
-		// stays hotter than the cooled ceiling through circulation, not just conduction.
-		assert.ok(g.sMax > 0.1, `speed ${g.sMax}`);
+		// Boussinesq buoyancy drives a sustained circulation, not just a startup transient.
+		assert.ok(speeds.every((speed) => speed > 0.5), `speeds ${speeds.join(", ")}`);
 		assert.ok(floor > ceiling + 20, `floor ${floor} ceiling ${ceiling}`);
+		const noise = residual(g);
+		assert.ok(noise.mean < 0.1 && noise.max < 2, `checker residual ${noise.mean} / ${noise.max}`);
 		assert.ok(finite(g));
 		assert.equal(g.volume, volume);
 		assert.equal(g.volumeIn + g.volumeOut, 0);
+	});
+
+	it("keeps the vertical liquid still when gravity is off", () => {
+		const g = new Water(64, { ...DEFAULTS });
+		loadScene(g, "vertical");
+		g.par.gravity = false;
+		run(g, 600);
+		assert.ok(g.sMax < 1e-6, `speed ${g.sMax}`);
+		assert.ok(finite(g));
 	});
 });
 

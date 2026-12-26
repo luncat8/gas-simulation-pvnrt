@@ -32,12 +32,12 @@
 				</label>
 			</span>
 			<span id="force-row" class="group" hidden>
-				<label class="slider" title="Strength of the downward body force. With momentum off it is also the seepage drive: raise it to make the liquid convect against friction.">
+				<label class="slider" title="Downward acceleration in cells/s². Its uniform part becomes depth pressure; the temperature-dependent part drives convection. Friction remains the drag control with momentum off.">
 					<span>Body force</span>
 					<input type="range" id="opt-gforce" min="0" max="3" step="0.05" />
 					<span class="slider-text" id="opt-gforce-text"></span>
 				</label>
-				<label class="slider" title="Boussinesq coefficient: how strongly temperature drives flow (hot rises, cold sinks). 0 makes the liquid inert to temperature.">
+				<label class="slider" title="Thermal buoyancy gain: how strongly temperature differences drive flow (hot rises, cold sinks). 0 disables only this coupling, not gravity.">
 					<span>Buoyancy</span>
 					<input type="range" id="opt-buoyancy" min="0" max="4" step="0.05" />
 					<span class="slider-text" id="opt-buoyancy-text"></span>

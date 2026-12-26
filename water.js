@@ -11,17 +11,16 @@ const MAX_SPEED = 30;
 const PRESSURE_ITERS = 16;
 const PRESSURE_REG = 1e-4;
 const GRAVITY = 10; // cells/s^2 at the 64 grid of gravity on the v faces, scaled by 64 / N. The projection settles it into a depth pressure
-// Boussinesq coefficient: how strongly temperature modulates the body force. Hot cells (T > T0) get
-// less downward pull and rise; cold cells sink. With a uniform T the term vanishes and the projection
-// still holds a still tank, so buoyancy only drives motion when temperature varies in space.
-const BETA = 0.15;
+// Boussinesq gain: a temperature anomaly of T0 changes the downward pull by twice gravity.
+// Hot cells rise and cold cells sink; a uniform temperature still has no buoyancy perturbation.
+const BETA = 2;
 const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
 const MAX_FLOW = 40;
 
 class Water {
 	static CFL = 0.45;
-	static ANTIALIAS = 0.03; // conservative (exact-mean) diffusion per tick; damps advection checkerboard only
+	static ANTIALIAS = 0.125; // deadbeat damping of the 2D checker mode, without reversing its sign
 	liquid = true;
 	pMin = 0;
 	pMax = 0;
@@ -91,6 +90,11 @@ class Water {
 			this.buoyB = f(); // scratch for the buoyancy blur
 		// Object grouping scratch: sized once so a tick never allocates.
 		this.fluid = new Int32Array(this.W * this.W);
+		// Per-body scratch for the closed-body temperature correction. A source in one
+		// disconnected body must not disable the correction in another body.
+		this.transportDiv = f();
+		this.transportCount = new Int32Array(this.W * this.W);
+		this.transportHasQ = new Uint8Array(this.W * this.W);
 		this.srcGroup = new Int32Array(this.W * this.W);
 		this.sinkGroup = new Int32Array(this.W * this.W);
 		this.srcSize = new Int32Array(this.W * this.W);
@@ -197,11 +201,9 @@ class Water {
 			this.volumeOut += this.sinkCurrent * this.dt;
 		}
 		// Upwind advection of a sharp thermal front seeds a wavelength-2 (checkerboard)
-		// temperature oscillation. A light, conservative diffusion step damps only that
-		// highest-frequency noise. It is exact-mean preserving (each cell is a symmetric
-		// exchange with its fluid neighbours), so it conserves total heat and the
-		// convection the sim is meant to show is left intact.
-		if (diffusion > 0 && Water.ANTIALIAS > 0) this.antiAliasT(Water.ANTIALIAS);
+		// temperature oscillation. This conservative exchange damps that mode without
+		// reversing it; gravity-off liquid keeps its original passive-scalar behavior.
+		if (this.par.gravity && Water.ANTIALIAS > 0) this.antiAliasT(Water.ANTIALIAS);
 		this.time += sub * this.dt;
 		this.mass = this.volume;
 		this.mass0 = this.volume0;
@@ -210,11 +212,10 @@ class Water {
 		this.statistics();
 	}
 
-	/** Light conservative diffusion: each fluid cell exchanges heat symmetrically with its fluid
-	 *  neighbours, so the global sum is preserved exactly. A small per-tick weight damps only the
-	 *  wavelength-2 noise upwind advection plants at sharp fronts. The new field is written to the
-	 *  T1 scratch from the old T (a Jacobi sweep, not in place) so the pairwise exchanges cancel
-	 *  and total heat is conserved. */
+	/** Conservative diffusion with a convex neighbour blend: each fluid cell exchanges heat
+	 *  symmetrically with its fluid neighbours, so the global sum is preserved. At w = 1/8 the
+	 *  wavelength-2 mode is removed in one pass (1 - 8w = 0), rather than flipped to its opposite
+	 *  sign on the next pass. The Jacobi scratch write keeps the pairwise exchanges cancelling. */
 	antiAliasT(w) {
 		const { N, W, solid, T, T1 } = this;
 		for (let y = 1; y <= N; y++)
@@ -556,7 +557,7 @@ class Water {
 
 	/** Conservative upwind temperature flux and external source/depletion mixing. */
 	transportTemperature() {
-		const { N, W, T, T1, u, v, fx, fy, q, type, solid, par, dt, correction } = this;
+		const { N, W, T, T1, u, v, fx, fy, q, rhs, type, solid, par, dt, correction, fluid } = this;
 		const conduct = Math.min(Math.max(0, par.conduct || 0), 0.2 / dt), srcT = par.srcT || T0;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
@@ -573,6 +574,24 @@ class Water {
 					fy[i] = dt * (a * T[donor] + conduct * (T[i] - T[down]));
 				}
 			}
+		// A closed body has no external volume flow. Remove the projection's small residual
+		// divergence from the scalar update: otherwise a uniform T acquires checker noise and
+		// strong buoyancy amplifies it. Accumulate per connected body: the mean correction keeps
+		// each body's heat unchanged, and a source in one body cannot disable another body's fix.
+		const { transportDiv, transportCount, transportHasQ } = this;
+		transportDiv.fill(0);
+		transportCount.fill(0);
+		transportHasQ.fill(0);
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (solid[i]) { rhs[i] = 0; continue; }
+				const div = u[i] - u[i - 1] + v[i] - v[i - W];
+				rhs[i] = dt * T[i] * div;
+				const body = fluid[i];
+				transportDiv[body] += rhs[i];
+				transportCount[body]++;
+				if (q[i] !== 0) transportHasQ[body] = 1;
+			}
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				if (solid[i]) {
@@ -580,10 +599,13 @@ class Water {
 					continue;
 				}
 				const left = x === 1 ? 0 : fx[i - 1], top = y === 1 ? 0 : fy[i - W];
+				const body = fluid[i], hasQ = transportHasQ[body] !== 0;
+				const compensation = transportCount[body] ? transportDiv[body] / transportCount[body] : 0;
 				// The projection removed the mean divergence, so that is the flow the cells actually see.
-				const qe = q[i] - correction;
+				const qe = hasQ ? q[i] - correction : 0;
 				const external = dt * qe * (qe > 0 && type[i] === SOURCE ? srcT : T[i]);
-				T1[i] = Math.max(T_MIN, T[i] - (fx[i] - left) - (fy[i] - top) + external);
+				const closedCorrection = hasQ ? 0 : rhs[i] - compensation;
+				T1[i] = Math.max(T_MIN, T[i] - (fx[i] - left) - (fy[i] - top) + external + closedCorrection);
 				if (qe < 0 && type[i] === SINK) {
 					const amount = -qe * dt;
 					this.drained[i] += amount;

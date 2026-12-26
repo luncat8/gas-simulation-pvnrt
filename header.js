@@ -8,7 +8,7 @@ const MOMENTUM_TITLE = {
 };
 const GRAVITY_TITLE = {
 	gas: "Down. Hot gas rises, cold sinks, and pressure grows with depth",
-	liquid: "Down. Pressure grows with depth; density is one, so still liquid stays still",
+	liquid: "Down. Depth pressure plus thermal buoyancy: hot liquid rises and cold liquid sinks",
 };
 
 function setupHeader() {
@@ -59,7 +59,7 @@ function setupHeader() {
 		setText(gforceText, `×${gForce.toFixed(2)}`);
 		buoyancySlider.value = String(buoyancy);
 		setText(buoyancyText, `×${buoyancy.toFixed(2)}`);
-		// The force sliders drive the liquid's Boussinesq buoyancy; the ideal-gas solver has no such term.
+		// These two liquid controls are separate: gravity sets the body force, buoyancy sets its thermal coupling.
 		if (forceRow) forceRow.hidden = !Boolean(run.gas.liquid);
 	};
 

@@ -4,8 +4,8 @@
 const WATER_DEFAULTS = {
 	momentum: true,
 	gravity: false, // body force on the v faces: the projection holds it as a pressure growing with depth
-	gForce: 1, // multiplier on the downward body force (body force = GRAVITY * gForce). With momentum off also the seepage drive
-	buoyancy: 1, // multiplier on the Boussinesq coefficient: how strongly temperature drives up/down flow
+	gForce: 1, // multiplier on the downward body force (body force = GRAVITY * gForce)
+	buoyancy: 1, // multiplier on the Boussinesq gain: how strongly temperature drives up/down flow
 	depletion: 0.01,
 	sinkSource: 8,
 	srcT: 300,
@@ -43,11 +43,11 @@ const WATER_SCENES = {
 	},
 	vertical: {
 		label: "Vertical",
-		// The same cell as the gas scene: a warmed-from-below, cooled-from-above box. Boussinesq
-		// buoyancy makes the hot bottom rise and the cold top sink, so the liquid convects like the gas.
+		// The same cell as the gas scene. Liquid needs the gas scene's ground exchange rate for
+		// the thermal boundary layers to drive a visible Boussinesq circulation.
 		build(g) {
 			verticalCell(g);
-			return { par: { gravity: true, depletion: 0 }, pin: [0.5, 0.5] };
+			return { par: { gravity: true, depletion: 0, soak: 1 }, pin: [0.5, 0.5] };
 		},
 	},
 	maze: {
