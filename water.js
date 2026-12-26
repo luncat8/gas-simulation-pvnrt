@@ -18,6 +18,11 @@ const MAX_DEPLETION_RATE = 0.05;
 const MAX_SOURCE_CURRENT = 8;
 const MAX_FLOW = 40;
 
+// The water side of a face: its upwind cell, unless that cell is dry air, then the other cell.
+function wetSide(upwindCell, otherCell, wet) {
+	return wet[upwindCell] ? upwindCell : otherCell;
+}
+
 class Water {
 	static CFL = 0.45;
 	static ANTIALIAS = 0.125; // deadbeat damping of the 2D checker mode, without reversing its sign
@@ -176,11 +181,14 @@ class Water {
 		// for the whole tick, so buoyancy responds to real, persistent gradients but not to the T
 		// perturbations this tick's velocity advects — breaking the feedback loop that would otherwise
 		// amplify numerical noise in an isothermal box into spurious convection.
-		const { buoyT } = this;
+		const { buoyT, wet, solid, T } = this;
 		let sum = 0, count = 0;
 		for (let y = 1; y <= this.N; y++)
-			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!this.solid[i]) { buoyT[i] = this.T[i]; sum += this.T[i]; count++; }
+			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (wet[i]) { buoyT[i] = T[i]; sum += T[i]; count++; }
 		this.buoyRef = count ? sum / count : T0;
+		// Air above a free surface is at the water's reference temperature: its own cooling must not sink it.
+		for (let y = 1; y <= this.N; y++)
+			for (let i = y * this.W + 1, e = i + this.N; i < e; i++) if (!solid[i] && !wet[i]) buoyT[i] = this.buoyRef;
 		this.smoothBuoyancy();
 		const diffusion = Math.max(this.par.viscosity || 0, this.par.conduct || 0);
 		let longest = Water.CFL / Math.max(this.sMax, 0.001);
@@ -577,23 +585,27 @@ class Water {
 		this.closeFaces(v1, W);
 	}
 
-	/** Conservative upwind temperature flux and external source/depletion mixing. */
+	/** Conservative upwind temperature flux and external source/depletion mixing.
+	 *  A face between water and air carries no conduction, and its inflow takes the water side's T:
+	 *  the air above a free surface holds no heat the water should receive. */
 	transportTemperature() {
-		const { N, W, T, T1, u, v, fx, fy, q, rhs, type, solid, par, dt, correction, fluid } = this;
+		const { N, W, T, T1, u, v, fx, fy, q, rhs, type, solid, wet, par, dt, correction, fluid } = this;
 		const conduct = Math.min(Math.max(0, par.conduct || 0), 0.2 / dt), srcT = par.srcT || T0;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const right = i + 1;
 				if (x === N || solid[i] || solid[right]) fx[i] = 0;
 				else {
-					const a = u[i], donor = a >= 0 ? i : right;
-					fx[i] = dt * (a * T[donor] + conduct * (T[i] - T[right]));
+					const a = u[i], donor = wetSide(a >= 0 ? i : right, a >= 0 ? right : i, wet);
+					const air = wet[i] !== wet[right];
+					fx[i] = dt * (a * T[donor] + (air ? 0 : conduct * (T[i] - T[right])));
 				}
 				const down = i + W;
 				if (y === N || solid[i] || solid[down]) fy[i] = 0;
 				else {
-					const a = v[i], donor = a >= 0 ? i : down;
-					fy[i] = dt * (a * T[donor] + conduct * (T[i] - T[down]));
+					const a = v[i], donor = wetSide(a >= 0 ? i : down, a >= 0 ? down : i, wet);
+					const air = wet[i] !== wet[down];
+					fy[i] = dt * (a * T[donor] + (air ? 0 : conduct * (T[i] - T[down])));
 				}
 			}
 		// A closed body has no external volume flow. Remove the projection's small residual

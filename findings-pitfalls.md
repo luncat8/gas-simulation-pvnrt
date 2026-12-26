@@ -50,3 +50,9 @@
 
 - In classic scripts `class Range`, `class History` and `const history` load without error and hide the browser's own. `const top` is an error.
 - The same name declared by two scripts stops the second one from loading.
+
+## Free surface
+
+- Air above a free surface must not feed the water. A dry donor's own T enters the surface cell through advection, conduction and buoyancy. In the tank that cooled the surface cell beside the divider by about 2 K, because soak cools the air above and it then sank onto the water.
+- Buoyancy snapshots include dry cells unless filtered. With the surface off every non-solid cell is wet, so the filter is a no-op for full-domain scenes.
+- A cold column beside a divider can be a convection return (plume up on one side, sinking on the other), present before any overflow. Check the velocity sign at the wall before blaming the overflow code.
