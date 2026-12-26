@@ -152,6 +152,7 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
 the root runs a `gas | liquid` switch; `experiments/logs/root.log` and `experiments/logs/water.log` are the two solver baselines. Run `node experiments/bench.js root water` to renew them; compare hashes with them, times only on one machine.
+`par.surface` is `false | "level" | "fill"` (plans 0.6.5/0.6.1): `"level"` is the fast common-level surface (`tank`), `"fill"` the fractional surface (`utube` — delayed equalisation ~37 s at 64, overshoot <1 cell at default drag; tick `utube_256` 20.8 ms vs `flat_256` 23.1 ms same-machine at renewal). Off and `"level"` numerics are bit-identical to the pre-fill base; only `utube_*` log keys moved deliberately (the log also caught up surface-scene keys that predated 0.6.4).
 `gas.js` and `water.js` share `constants.js` and `scene-maps.js` so both load in one page; `run.gas.liquid` selects the water path through the shared GUI. The header switch calls `run.setMode`, which rebuilds the solver and reloads the scene.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
 `par.gravity` (header checkbox) is the body force of both solvers; the `vertical` scenes preset it on, every other scene inherits the user's choice like `momentum`.
