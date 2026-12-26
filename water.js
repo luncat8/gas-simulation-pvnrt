@@ -291,6 +291,7 @@ class Water {
 	labelObjects(refill = false) {
 		this.bodyIn.fill(0);
 		this.bodyOut.fill(0);
+		this.surfaces.capture();
 		this.surfaces.relabel(this.labelFluid(), this.par.surface && !refill);
 		this.labelSurface = Boolean(this.par.surface);
 		this.volume = this.mass = this.surfaces.totalVolume();
@@ -347,7 +348,7 @@ class Water {
 	/** Source and sink volume of the tick, each body within its own capacity and content. */
 	exchangeVolume() {
 		const surfaces = this.surfaces, amount = Math.max(0, this.par.sinkSource ?? 0);
-		surfaces.exchange(Math.min(amount, MAX_FLOW), this.deplete, this.srcGroup, this.sinkGroup, this.srcSize, this.sinkSize);
+		surfaces.exchange(this.bodyIn, this.bodyOut, Math.min(amount, MAX_FLOW), this.deplete, this.srcGroup, this.sinkGroup, this.srcSize, this.sinkSize);
 		this.volumeIn += surfaces.inflow;
 		this.volumeOut += surfaces.outflow;
 		this.sourceCurrent = surfaces.inflow / TICK;
@@ -708,13 +709,19 @@ class Water {
 
 	/** Share of cell i under the water, 0 to 1: the probe reads it in the surface row. */
 	submerged(i) {
-		return this.surfaces.fraction(i);
+		return this.surfaces.fraction(i, Math.floor(i / this.W) - 1);
 	}
 
-	/** Scene setup of a surface scene: the water at `cell` has its level at row `row`, everything below it water. */
+	/** Put the water level of the body holding `cell` at row `row`: rows from there down are water. */
 	setLevel(cell, row) {
-		if (!this.par.surface) return;
-		this.surfaces.setLevelAt(cell, row);
+		if (this.par.surface) {
+			this.surfaces.setLevelAt(cell, row);
+			this.volume = this.mass = this.surfaces.totalVolume();
+			return;
+		}
+		const b = this.fluid[cell];
+		if (!b) return;
+		this.surfaces.place(b, this.surfaces.volumeBelow(b, row));
 		this.volume = this.mass = this.surfaces.totalVolume();
 	}
 

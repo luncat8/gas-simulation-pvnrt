@@ -1,547 +1,682 @@
-// owns: the water solver's free surface: one level per connected water body, its volume and wet cells, and the source/sink exchange
-// edit for: the level rule, body merge/split on relabel, source/sink/drain exchange
+// owns: free water surface as one level per connected water component: volumes, levels, wet cells, volume exchange
+// edit for: level rule, component split/merge on relabel, source/sink/drain exchange
 
-// Row y spans [y, y + 1] from the top of the grid and a body fills from the bottom of the space it holds up to its
-// level, so a cell's share of water is clamp(y + 1 - level, 0, 1). A sliver under WET_MIN is float residue, not
-// water.
+// Row y spans [y, y + 1] from the top of the grid and water fills from the bottom up to its level, so a
+// cell's submerged share is clamp(y + 1 - level, 0, 1). A sliver below WET_MIN is float residue, not water.
 const WET_MIN = 1e-6;
-// A body's footprint grows upward while its water does not fit: each pass claims the cells it reaches under the
-// new level and re-levels. The scenes settle in one pass, a spill over a divider takes two or three.
-const LEVEL_PASSES = 6;
-// A map edit or a split re-derives the bodies from the wet cells. Two passes settle the usual edit.
-const RELABEL_PASSES = 8;
+const RELABEL_MAX_ITERS = 24;
+// A region's volume jumps by whole rows at integer row boundaries (water spilling over a divider);
+// a target inside the jump cannot be represented and the solve snaps to the boundary row instead.
+const GAP_TOL = 1e-3;
 
-/** The water of one solver as bodies: masses of water that share one level, each on a footprint of cells it fills.
- *  A body only reaches cells it can get to under water, so two chambers joined above the level keep separate
- *  levels until one rises over the join; the spill then joins them into one body at one level. */
+/** One level per connected water body. Chambers connected only above the water level keep separate levels. */
 class FreeSurface {
 	constructor(N, W, fluid, solid) {
 		this.N = N;
 		this.W = W;
-		this.fluid = fluid; // static cavities, owned by Water: a body never leaves the cavity it sits in
+		this.fluid = fluid; // static cavities (owned by Water, used by velocity solver)
 		this.solid = solid;
-		const cells = W * W;
-		this.volume = new Float64Array(cells); // water in a body, in cells
-		this.level = new Float64Array(cells); // the body's surface, a row coordinate from the top
-		this.seed = new Int32Array(cells); // its deepest cell: where its water starts from
-		this.capacity = new Float64Array(cells); // water a static cavity holds, per cavity id
-		this.cavitySeed = new Int32Array(cells); // deepest cell of a cavity
-		this.body = new Int32Array(cells); // body label per cell: the footprint of the body, 0 for free space
-		this.alive = new Uint8Array(cells);
-		this.wet = new Uint8Array(cells);
-		this.prevWet = new Uint8Array(cells);
-		this.share = new Float64Array(cells); // submerged fraction per cell: what the paint, the probe and the transfer read
-		this.drain = new Float64Array(cells);
-		this.gain = new Float64Array(cells);
-		this.loss = new Float64Array(cells);
-		this.x0 = new Int32Array(cells); // footprint box of a body, the limits of every scan over it
-		this.x1 = new Int32Array(cells);
-		this.y0 = new Int32Array(cells);
-		this.y1 = new Int32Array(cells);
-		this.stack = new Int32Array(cells);
-		this.seen = new Uint32Array(cells);
-		this.region = new Int32Array(cells);
-		this.rowCnt = new Int32Array(N);
-		this.groupStamp = new Uint32Array(cells);
-		this.groupBody = new Int32Array(cells);
-		this.cavities = 0;
+		const f = () => new Float64Array(W * W);
+		this.volume = f();
+		this.level = f();
+		this.capacity = f();
+		this.prevFrac = f();
+		this.drain = f();
+		this.x0 = f();
+		this.x1 = f();
+		this.y0 = f();
+		this.y1 = f();
+		this.body = new Int32Array(W * W);
+		this.body2 = new Int32Array(W * W);
+		this.seed = new Int32Array(W * W);
+		this.seed2 = new Int32Array(W * W);
+		this.wet = new Uint8Array(W * W);
+		this.prevWet = new Uint8Array(W * W);
+		this.stack = new Int32Array(W * W);
+		this.regionSeen = new Uint32Array(W * W); // stamp counters: avoids an O(N^2) clear per flood
+		this.spillSeen = new Uint32Array(W * W);
+		this.regionStamp = 0;
+		this.spillStamp = 0;
+		this.cavOf = new Int32Array(W * W);
+		this.cavCount = new Int32Array(W * W);
+		this.mergeVol = new Float64Array(W * W);
 		this.bodies = 0;
-		this.rowLo = 0;
-		this.rowHi = 0;
-		this.blocked = false;
 		this.inflow = 0;
 		this.outflow = 0;
-		this.passes = 0;
-		this.stamp = 0;
+		this.lastIters = 0;
+		this.componentMode = false;
+		this.exactVols = f(); // scratch: one-shot exact volumes for a tick's source/sink pass
+		this.entryBody = new Int32Array(W * W); // snapshot of body labels at an exact-volume entry
 	}
 
-	/** Cavity size and deepest cell of every cavity: the space a body can fill and where its water collects. */
-	measure(cavities) {
-		const { N, W, fluid, capacity, cavitySeed } = this;
-		this.cavities = cavities;
-		capacity.fill(0);
-		for (let y = 0; y < N; y++)
-			for (let x = 0, i = (y + 1) * W + 1; x < N; x++, i++) {
-				const c = fluid[i];
-				if (!c) continue;
-				capacity[c]++;
-				cavitySeed[c] = i;
-			}
-	}
-
-	/** After a relabel of the cavities: keep the water that is there, or start every cavity full. */
-	relabel(cavities, keep) {
-		this.measure(cavities);
-		if (keep) this.relabelBodies();
-		else this.fillAll();
-	}
-
-	/** Every cavity full: the full-domain state a scene starts in and the surface-off state. */
-	fillAll() {
-		const { N, W, capacity, cavitySeed, body } = this;
-		body.fill(0);
-		this.alive.fill(0);
-		this.wet.fill(0);
-		this.share.fill(0);
-		this.bodies = 0;
-		for (let c = 1; c <= this.cavities; c++) {
-			if (!capacity[c]) continue;
-			const b = this.addBody(cavitySeed[c]);
-			for (let y = 0; y < N; y++)
-				for (let x = 0, i = (y + 1) * W + 1; x < N; x++, i++) {
-					if (this.fluid[i] !== c) continue;
-					body[i] = b;
-					this.claim(b, x, y);
-				}
-			this.volume[b] = capacity[c];
-			this.solveBody(b);
-		}
-	}
-
-	/** Bodies across a map edit and across a split: the wet cells of the map become the bodies, each holding the
-	 *  water its cells carry. A wall painted through water hands the share it displaced to what remains. */
-	relabelBodies() {
-		const { N, W, solid, wet, share, body } = this;
-		let lost = 0;
+	/** Shares under the current (wet, body, level) triple. This is what volume transfers read. */
+	capture() {
+		const { N, W, wet, body, level, prevFrac } = this;
 		for (let y = 0; y < N; y++)
 			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
-				if (solid[i]) {
-					lost += share[i];
-					share[i] = 0;
-					wet[i] = 0;
-					body[i] = 0;
-				} else if (share[i] <= WET_MIN) {
-					share[i] = 0;
-					wet[i] = 0;
-				}
+				const b = wet[i] ? body[i] : 0;
+				prevFrac[i] = b ? Math.min(1, Math.max(0, y + 1 - level[b])) : 0;
 			}
-		for (let pass = 1; pass <= RELABEL_PASSES; pass++) {
-			this.prevWet.set(wet);
-			const n = this.labelBodies();
-			this.passes = pass;
-			if (!n) return;
-			if (lost > 0) this.shareLost(n, lost);
-			lost = 0;
-			this.solveBodies();
-			if (this.sameWet()) return;
-		}
 	}
 
-	/** Water that a new wall displaced goes to the bodies that are left, in proportion to their volume. */
-	shareLost(n, lost) {
-		const { volume } = this;
-		let kept = 0;
-		for (let b = 1; b <= n; b++) kept += volume[b];
-		if (kept <= 0) {
-			for (let b = 1; b <= n; b++) volume[b] = lost / n;
+	/** Bodies of a cavity labelling (surface off or full-domain): capacity and bounding box of each. */
+	measure(bodies) {
+		const { N, W, fluid, body, capacity, x0, x1, y0, y1 } = this;
+		this.bodies = bodies;
+		for (let b = 1; b <= bodies; b++) {
+			capacity[b] = 0;
+			x0[b] = y0[b] = N;
+			x1[b] = y1[b] = -1;
+		}
+		for (let y = 0; y < N; y++)
+			for (let x = 0, i = (y + 1) * W + 1; x < N; x++, i++) {
+				const b = fluid[i];
+				body[i] = b;
+				if (!b) continue;
+				capacity[b]++;
+				x0[b] = Math.min(x0[b], x);
+				x1[b] = Math.max(x1[b], x);
+				y0[b] = Math.min(y0[b], y);
+				y1[b] = Math.max(y1[b], y);
+			}
+	}
+
+	/** After a cavity relabel: keep previous water (transfer) or start every body full. */
+	relabel(bodies, transfer) {
+		this.componentMode = transfer;
+		if (!transfer) {
+			this.measure(bodies);
+			this.fillAll();
+			this.refresh();
+			this.lastIters = 0;
 			return;
 		}
-		const scale = 1 + lost / kept;
-		for (let b = 1; b <= n; b++) volume[b] = Math.min(volume[b] * scale, this.capacityOf(this.seed[b]));
+		this.relabelComponents(true);
 	}
 
-	/** Bodies of the current wet cells, each seeded at its deepest cell and starting on the cells it covers. */
-	labelBodies() {
-		const { N, W, solid, wet, body, share, stack, seed, volume, alive, level } = this;
-		body.fill(0);
-		alive.fill(0);
+	/** Recompute water components from current wet cells, solving each body over its seed region.
+	 *  Volume is carried exactly across splits, merges and wall edits; converges in a few iterations.
+	 *  `exactVols` (when given) sets the entry volumes outright instead of reading cell shares. */
+	relabelComponents(fromPrevFrac = false, exactVols = null) {
+		const { N, W, solid, wet, prevFrac, body, prevWet, volume, level, capacity } = this;
+		if (exactVols) this.entryBody.set(body);
+		if (fromPrevFrac)
+			for (let y = 0; y < N; y++)
+				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++)
+					wet[i] = !solid[i] && prevFrac[i] > WET_MIN ? 1 : 0;
+		let lost = 0;
+		if (fromPrevFrac)
+			for (let y = 0; y < N; y++)
+				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) if (solid[i]) lost += prevFrac[i];
+
+		let iters = 0;
+		for (iters = 1; iters <= RELABEL_MAX_ITERS; iters++) {
+			prevWet.set(wet);
+			if (!(iters === 1 && (fromPrevFrac || exactVols))) this.capture();
+			let n = this.labelWetComponents(wet, body, this.seed);
+			this.bodies = n;
+			if (!n) {
+				wet.fill(0);
+				prevFrac.fill(0);
+				this.lastIters = iters;
+				return;
+			}
+			for (let b = 1; b <= n; b++) {
+				volume[b] = 0;
+				capacity[b] = 0;
+			}
+			{
+				let kept = 0;
+				for (let y = 0; y < N; y++)
+					for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+						const b = body[i];
+						if (!b) continue;
+						volume[b] += prevFrac[i];
+						kept += prevFrac[i];
+					}
+				if (iters === 1 && exactVols)
+					for (let b = 1; b <= n; b++) {
+						const e = this.entryBody[this.seed[b]];
+						if (e) volume[b] = exactVols[e];
+					}
+				if (lost > 0) {
+					for (let b = 1; b <= n; b++) volume[b] = kept > 0 ? volume[b] * (1 + lost / kept) : lost / n;
+					lost = 0;
+				}
+			}
+			this.measureCapacities(n);
+
+			// Pass 1: solve each body. A region's volume jumps by whole rows at integer row boundaries
+			// (water spilling over a divider); a target inside the jump is filled to the boundary and
+			// the excess is handed to the deepest reachable region downstream.
+			const spills = [];
+			for (let b = 1; b <= n; b++) {
+				if (volume[b] > capacity[b]) volume[b] = capacity[b];
+				const probe = this.bisectLevel(this.seed[b], volume[b]);
+				const v = this.regionVolume(this.seed[b], probe);
+				if (v - volume[b] <= GAP_TOL) {
+					level[b] = probe;
+					continue;
+				}
+				const s = Math.ceil(probe - 1e-9);
+				const filled = this.regionVolume(this.seed[b], s);
+				spills.push(b, volume[b] - filled, probe);
+				volume[b] = filled;
+				level[b] = s;
+			}
+			// Pass 2: a spill seeds the deepest reachable chamber, or joins the body already filling it.
+			// A receiver itself full at the boundary merges with its upstream body: both sit at the brim,
+			// so a common level below the boundary exists and the merged solve is exact.
+			for (let k = 0; k < spills.length; k += 3) {
+				const up = spills[k], excess = spills[k + 1], probe = spills[k + 2];
+				const cell = this.spillReceiver(this.seed[up], level[up], probe);
+				if (cell < 0) {
+					volume[up] += excess; // no downstream chamber exists; the excess stays in the body
+					level[up] = this.bisectLevel(this.seed[up], volume[up]);
+					continue;
+				}
+				let target = 0;
+				for (let b = 1; b <= n; b++) if (this.seed[b] === cell) { target = b; break; }
+				if (!target) {
+					n++;
+					target = n;
+					this.seed[target] = cell;
+					volume[target] = 0;
+					level[target] = this.N;
+				}
+				const combined = volume[target] + excess;
+				const lv = this.bisectLevel(this.seed[target], combined);
+				if (this.regionVolume(this.seed[target], lv) - combined > GAP_TOL) {
+					volume[up] += combined;
+					volume[target] = 0;
+					this.seed[target] = -1;
+					level[up] = this.bisectLevel(this.seed[up], volume[up]);
+					continue;
+				}
+				volume[target] = combined;
+				level[target] = lv;
+			}
+			this.measureCapacities(n);
+			for (let b = 1; b <= n; b++) if (this.seed[b] >= 0 && volume[b] > this.capacity[b]) volume[b] = this.capacity[b];
+			wet.fill(0);
+			for (let b = 1; b <= n; b++) if (this.seed[b] >= 0 && volume[b] > 0) this.regionPaint(this.seed[b], level[b], wet);
+			this.closeRelabel(n);
+			let same = true;
+			for (let y = 0; y < N && same; y++)
+				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+					if (wet[i] !== prevWet[i]) {
+						same = false;
+						break;
+					}
+				}
+			if (same) break;
+		}
+		this.lastIters = Math.min(iters, RELABEL_MAX_ITERS);
+	}
+
+	/** Lock in the painted wet set: final components, merged volumes by seed containment, levels, shares.
+	 *  Regions of preliminary bodies that meet under water become one body; the volumes of the merged
+	 *  bodies add by construction, so a merge never creates or loses water. */
+	closeRelabel(preliminary) {
+		const { N, W, wet, prevFrac, body, body2, seed, seed2, volume, level, mergeVol } = this;
+		const nF = this.labelWetComponents(wet, body2, seed2);
+		this.bodies = nF;
+		if (!nF) {
+			prevFrac.fill(0);
+			body.set(body2);
+			seed.set(seed2);
+			return;
+		}
+		for (let k = 1; k <= nF; k++) mergeVol[k] = 0;
+		// A final body made of a single preliminary body keeps that body's solved level; only real merges re-solve.
+		const mergeCount = this.mergeCount || (this.mergeCount = new Int32Array(this.bodies + 2));
+		const mergeOwner = this.mergeOwner || (this.mergeOwner = new Int32Array(this.bodies + 2));
+		mergeCount.fill(0);
+		for (let b = 1; b <= preliminary; b++) {
+			if (seed[b] < 0) continue;
+			const k = body2[seed[b]];
+			mergeVol[k] += volume[b];
+			mergeCount[k]++;
+			mergeOwner[k] = b;
+		}
+		for (let k = 1; k <= nF; k++) {
+			volume[k] = mergeVol[k];
+			level[k] = mergeCount[k] === 1 && volume[mergeOwner[k]] === mergeVol[k] ? level[mergeOwner[k]] : this.bisectLevel(seed2[k], volume[k]);
+		}
+		for (let y = 0; y < N; y++)
+			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+				const k = wet[i] ? body2[i] : 0;
+				prevFrac[i] = k ? Math.min(1, Math.max(0, y + 1 - level[k])) : 0;
+			}
+		body.set(body2);
+		seed.set(seed2);
+	}
+
+	/** 4-neighbour flood fill over `wet` into `bodyDst`; records each component's deepest cell in `seedDst`. */
+	labelWetComponents(wet, bodyDst, seedDst) {
+		const { N, W, solid, stack } = this;
+		bodyDst.fill(0);
 		let count = 0;
 		for (let y = 0; y < N; y++)
 			for (let x = 0, i = (y + 1) * W + 1; x < N; x++, i++) {
-				if (body[i] || solid[i] || !wet[i]) continue;
-				const b = ++count;
-				alive[b] = 1;
-				let deepest = i, deepestRow = y, total = 0, top = 0;
-				let bx0 = x, bx1 = x, by0 = y, by1 = y;
-				body[i] = b;
+				if (!wet[i] || solid[i] || bodyDst[i]) continue;
+				const id = ++count;
+				let top = 0;
+				bodyDst[i] = id;
+				let deepest = i;
 				stack[top++] = i;
 				while (top > 0) {
-					const c = stack[--top], cx = (c % W) - 1, cy = ((c / W) | 0) - 1;
-					total += share[c];
-					if (cy > deepestRow) {
-						deepestRow = cy;
-						deepest = c;
-					}
-					if (cx < bx0) bx0 = cx;
-					if (cx > bx1) bx1 = cx;
-					if (cy > by1) by1 = cy;
-					if (cx > 0 && !body[c - 1] && wet[c - 1]) {
-						body[c - 1] = b;
+					const c = stack[--top], cx = c % W, cy = ((c / W) | 0) - 1;
+					if (cy > ((deepest / W) | 0) - 1) deepest = c;
+					if (cx > 1 && wet[c - 1] && !solid[c - 1] && !bodyDst[c - 1]) {
+						bodyDst[c - 1] = id;
 						stack[top++] = c - 1;
 					}
-					if (cx < N - 1 && !body[c + 1] && wet[c + 1]) {
-						body[c + 1] = b;
+					if (cx < N && wet[c + 1] && !solid[c + 1] && !bodyDst[c + 1]) {
+						bodyDst[c + 1] = id;
 						stack[top++] = c + 1;
 					}
-					if (cy > 0 && !body[c - W] && wet[c - W]) {
-						body[c - W] = b;
+					if (cy > 0 && wet[c - W] && !solid[c - W] && !bodyDst[c - W]) {
+						bodyDst[c - W] = id;
 						stack[top++] = c - W;
 					}
-					if (cy < N - 1 && !body[c + W] && wet[c + W]) {
-						body[c + W] = b;
+					if (cy < N - 1 && wet[c + W] && !solid[c + W] && !bodyDst[c + W]) {
+						bodyDst[c + W] = id;
 						stack[top++] = c + W;
 					}
 				}
-				this.x0[b] = bx0;
-				this.x1[b] = bx1;
-				this.y0[b] = by0;
-				this.y1[b] = by1;
-				seed[b] = deepest;
-				level[b] = deepestRow + 1;
-				volume[b] = Math.min(total, this.capacityOf(deepest));
+				seedDst[id] = deepest;
 			}
-		this.bodies = count;
 		return count;
 	}
 
-	sameWet() {
-		const { N, W, wet, prevWet } = this;
-		for (let y = 0; y < N; y++)
-			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) if (wet[i] !== prevWet[i]) return false;
-		return true;
-	}
-
-	/** Widen the box of a body to take in one more cell. */
-	claim(b, x, y) {
-		if (x < this.x0[b]) this.x0[b] = x;
-		if (x > this.x1[b]) this.x1[b] = x;
-		if (y < this.y0[b]) this.y0[b] = y;
-		if (y > this.y1[b]) this.y1[b] = y;
-	}
-
-	addBody(cell) {
-		const b = ++this.bodies;
-		const x = (cell % this.W) - 1, y = ((cell / this.W) | 0) - 1;
-		this.alive[b] = 1;
-		this.seed[b] = cell;
-		this.volume[b] = 0;
-		this.level[b] = y + 1;
-		this.x0[b] = this.x1[b] = x;
-		this.y0[b] = this.y1[b] = y;
-		return b;
-	}
-
-	capacityOf(cell) {
-		const c = this.fluid[cell];
-		return c ? this.capacity[c] : 0;
-	}
-
-	solveBodies() {
-		for (let b = 1; b <= this.bodies; b++) if (this.alive[b]) this.solveBody(b);
-	}
-
-	/** Level of a body from its volume over its footprint, and the footprint it needs for that volume. */
-	solveBody(b) {
-		const target = this.volume[b];
-		let level = this.level[b];
-		this.blocked = false;
-		for (let pass = 0; pass < LEVEL_PASSES; pass++) {
-			const added = this.scan(b, level);
-			const next = this.levelFor(target);
-			const settled = Math.abs(next - level) < 1e-9;
-			level = this.level[b] = next;
-			if (settled && !added) break;
-		}
-		this.paint(b, level);
-	}
-
-	/** One walk of a body's footprint: how many of its cells sit on each row, and the free cells it already reaches
-	 *  under `level`, which join it. Water on the move claims its space this way: sideways at the same level, then up
-	 *  over a divider and down into the space beyond. */
-	scan(b, level) {
-		const { N, W, solid, body, alive, stack, seen, rowCnt } = this;
-		const stamp = ++this.stamp;
-		const x0 = this.x0[b], x1 = this.x1[b], y0 = this.y0[b], y1 = this.y1[b];
-		let top = 0, added = 0, lo = y1 + 1, hi = y0 - 1;
-		let bx0 = x0, bx1 = x1, by0 = y0, by1 = y1;
-		for (let y = y0; y <= y1; y++) {
-			let n = 0;
-			for (let x = x0, i = (y + 1) * W + x + 1; x <= x1; x++, i++) {
-				if (body[i] !== b) continue;
-				n++;
-				seen[i] = stamp;
-				stack[top++] = i;
-			}
-			rowCnt[y] = n;
-			if (!n) continue;
-			if (y < lo) lo = y;
-			if (y > hi) hi = y;
-		}
-		this.rowLo = lo;
-		this.rowHi = hi;
+	/** Volume of the region reachable from `seedCell` through non-solid cells whose row satisfies y + 1 > L. */
+	regionVolume(seedCell, L) {
+		const { N, W, solid, regionSeen, stack } = this;
+		const stamp = ++this.regionStamp;
+		let top = 0, sum = 0;
+		stack[top++] = seedCell;
+		regionSeen[seedCell] = stamp;
 		while (top > 0) {
 			const c = stack[--top], cx = c % W, cy = ((c / W) | 0) - 1;
-			for (let k = 0; k < 4; k++) {
-				let j, jy;
-				if (k === 0) {
-					if (cx <= 1) continue;
-					j = c - 1;
-					jy = cy;
-				} else if (k === 1) {
-					if (cx >= N) continue;
-					j = c + 1;
-					jy = cy;
-				} else if (k === 2) {
-					if (cy <= 0) continue;
-					j = c - W;
-					jy = cy - 1;
-				} else {
-					if (cy >= N - 1) continue;
-					j = c + W;
-					jy = cy + 1;
-				}
-				if (seen[j] === stamp || solid[j] || jy + 1 <= level) continue;
-				const owner = body[j];
-				if (owner === b) continue;
-				if (owner && alive[owner]) {
-					this.blocked = true;
-					continue;
-				}
-				seen[j] = stamp;
-				body[j] = b;
-				added++;
-				const jx = (j % W) - 1;
-				if (jx < bx0) bx0 = jx;
-				if (jx > bx1) bx1 = jx;
-				if (jy < by0) by0 = jy;
-				if (jy > by1) by1 = jy;
-				stack[top++] = j;
-			}
-		}
-		this.x0[b] = bx0;
-		this.x1[b] = bx1;
-		this.y0[b] = by0;
-		this.y1[b] = by1;
-		return added;
-	}
-
-	/** Level at which the footprint holds `target` cells, walking up from its bottom row. */
-	levelFor(target) {
-		const { rowCnt } = this, lo = this.rowLo, hi = this.rowHi;
-		if (hi < lo) return lo + 1;
-		let below = 0, topW = 1;
-		for (let y = hi; y >= lo; y--) {
-			const w = rowCnt[y];
-			if (!w) continue;
-			if (below + w >= target) return y + 1 - (target - below) / w;
-			below += w;
-			topW = w;
-		}
-		return lo - (target - below) / topW;
-	}
-
-	/** Write the body's water: its footprint under its level, everything above it air. */
-	paint(b, level) {
-		const { W, body, share, wet } = this;
-		for (let y = this.y0[b]; y <= this.y1[b]; y++)
-			for (let x = this.x0[b], i = (y + 1) * W + x + 1, e = this.x1[b]; x <= e; x++, i++) {
-				if (body[i] !== b) continue;
-				const s = y + 1 - level;
-				share[i] = s > 1 ? 1 : s > 0 ? s : 0;
-				wet[i] = share[i] > WET_MIN ? 1 : 0;
-			}
-	}
-
-	/** Set a body's volume, clamped to what its cavity holds, and re-level it. */
-	place(b, amount) {
-		this.volume[b] = Math.max(0, Math.min(this.capacityOf(this.seed[b]), amount));
-		this.solveBody(b);
-	}
-
-	/** Body that water poured at `cell` joins: what its own column lands in, or a new body at the bottom of that pocket. */
-	bodyAt(cell) {
-		const own = this.body[cell];
-		if (own && this.alive[own]) return own;
-		const { N, W, solid, wet, body, stack, seen } = this;
-		let i = cell, y = ((cell / W) | 0) - 1;
-		while (y < N - 1 && !solid[i + W] && !wet[i + W]) {
-			i += W;
-			y++;
-		}
-		if (y < N - 1 && wet[i + W]) return body[i + W];
-		const stamp = ++this.stamp;
-		let top = 0, deepest = i, deepestRow = y;
-		seen[i] = stamp;
-		stack[top++] = i;
-		while (top > 0) {
-			const c = stack[--top], cx = c % W, cy = ((c / W) | 0) - 1;
-			if (cy > deepestRow && !body[c]) {
-				deepestRow = cy;
-				deepest = c;
-			}
-			if (cx > 1 && seen[c - 1] !== stamp && !solid[c - 1] && !wet[c - 1]) {
-				seen[c - 1] = stamp;
+			const share = cy + 1 - L;
+			if (share <= 0) continue;
+			sum += Math.min(1, share);
+			if (cx > 1 && !solid[c - 1] && regionSeen[c - 1] !== stamp) {
+				regionSeen[c - 1] = stamp;
 				stack[top++] = c - 1;
 			}
-			if (cx < N && seen[c + 1] !== stamp && !solid[c + 1] && !wet[c + 1]) {
-				seen[c + 1] = stamp;
+			if (cx < N && !solid[c + 1] && regionSeen[c + 1] !== stamp) {
+				regionSeen[c + 1] = stamp;
 				stack[top++] = c + 1;
 			}
-			if (cy > 0 && seen[c - W] !== stamp && !solid[c - W] && !wet[c - W]) {
-				seen[c - W] = stamp;
+			if (cy > 0 && !solid[c - W] && regionSeen[c - W] !== stamp) {
+				regionSeen[c - W] = stamp;
 				stack[top++] = c - W;
 			}
-			if (cy < N - 1 && seen[c + W] !== stamp && !solid[c + W] && !wet[c + W]) {
-				seen[c + W] = stamp;
+			if (cy < N - 1 && !solid[c + W] && regionSeen[c + W] !== stamp) {
+				regionSeen[c + W] = stamp;
 				stack[top++] = c + W;
 			}
 		}
-		return this.addBody(deepest);
+		return sum;
 	}
 
-	/** Scene setup: the water at `cell` has its level at `row`, everything it can reach below it water. A `row` past
-	 *  the grid leaves that space empty. Bodies that held water there are replaced, so a scene can state each of its
-	 *  chambers in turn. A cell above the level falls down its own column to the water it describes. */
-	setLevelAt(cell, row) {
-		if (row >= this.N) {
-			this.emptyAt(cell);
-			return;
-		}
-		const { N, W, solid, body, share, wet, stack, seen, region } = this;
-		let start = cell, sy = ((cell / W) | 0) - 1;
-		while (sy + 1 <= row && sy < N - 1 && !solid[start + W]) {
-			start += W;
-			sy++;
-		}
-		if (sy + 1 <= row) return;
-		const stamp = ++this.stamp;
-		let top = 0, count = 0, deepest = start, deepestRow = sy, amount = 0;
-		seen[start] = stamp;
-		stack[top++] = start;
+	/** Mark the region reachable from `seedCell` through non-solid cells whose row satisfies y + 1 > L. */
+	regionPaint(seedCell, L, wet) {
+		const { N, W, solid, regionSeen, stack } = this;
+		const stamp = ++this.regionStamp;
+		let top = 0;
+		stack[top++] = seedCell;
+		regionSeen[seedCell] = stamp;
 		while (top > 0) {
 			const c = stack[--top], cx = c % W, cy = ((c / W) | 0) - 1;
-			const s = cy + 1 - row;
-			amount += s > 1 ? 1 : s;
+			if (cy + 1 - L <= 0) continue;
+			wet[c] = 1;
+			if (cx > 1 && !solid[c - 1] && regionSeen[c - 1] !== stamp) {
+				regionSeen[c - 1] = stamp;
+				stack[top++] = c - 1;
+			}
+			if (cx < N && !solid[c + 1] && regionSeen[c + 1] !== stamp) {
+				regionSeen[c + 1] = stamp;
+				stack[top++] = c + 1;
+			}
+			if (cy > 0 && !solid[c - W] && regionSeen[c - W] !== stamp) {
+				regionSeen[c - W] = stamp;
+				stack[top++] = c - W;
+			}
+			if (cy < N - 1 && !solid[c + W] && regionSeen[c + W] !== stamp) {
+				regionSeen[c + W] = stamp;
+				stack[top++] = c + W;
+			}
+		}
+	}
+
+	/** Deepest cell reachable from the spill point at `probe` that upstream's fill at `sLevel` does not cover. */
+	spillReceiver(seedUp, sLevel, probe) {
+		const { N, W, solid, regionSeen, spillSeen, stack } = this;
+		const stamp = ++this.regionStamp, spillStamp = ++this.spillStamp;
+		let top = 0;
+		stack[top++] = seedUp;
+		regionSeen[seedUp] = stamp;
+		while (top > 0) {
+			const c = stack[--top], cx = c % W, cy = ((c / W) | 0) - 1;
+			if (cy + 1 - sLevel <= 0) continue;
+			spillSeen[c] = spillStamp;
+			if (cx > 1 && !solid[c - 1] && regionSeen[c - 1] !== stamp) {
+				regionSeen[c - 1] = stamp;
+				stack[top++] = c - 1;
+			}
+			if (cx < N && !solid[c + 1] && regionSeen[c + 1] !== stamp) {
+				regionSeen[c + 1] = stamp;
+				stack[top++] = c + 1;
+			}
+			if (cy > 0 && !solid[c - W] && regionSeen[c - W] !== stamp) {
+				regionSeen[c - W] = stamp;
+				stack[top++] = c - W;
+			}
+			if (cy < N - 1 && !solid[c + W] && regionSeen[c + W] !== stamp) {
+				regionSeen[c + W] = stamp;
+				stack[top++] = c + W;
+			}
+		}
+		// Seed the search from the brim surface: neighbours of the filled region that are not part of it.
+		const stamp2 = ++this.regionStamp;
+		top = 0;
+		let deepest = -1, deepestRow = -1;
+		for (let y = 0; y < N; y++)
+			for (let x = 0, i = (y + 1) * W + 1; x < N; x++, i++) {
+				if (spillSeen[i] !== spillStamp) continue;
+				const left = i - 1, right = i + 1, up = i - W, down = i + W;
+				const seeds = [left, right, up, down];
+				for (const j of seeds) {
+					const jx = j % W;
+					const jy = ((j / W) | 0) - 1;
+					if (jx < 1 || jx > N || jy < 0 || jy >= N) continue;
+					if (solid[j] || spillSeen[j] === spillStamp || regionSeen[j] === stamp2) continue;
+					if (jy + 1 - probe <= 0) continue;
+					regionSeen[j] = stamp2;
+					stack[top++] = j;
+				}
+			}
+		while (top > 0) {
+			const c = stack[--top], cx = c % W, cy = ((c / W) | 0) - 1;
+			if (cy + 1 - probe <= 0) continue;
 			if (cy > deepestRow) {
 				deepestRow = cy;
 				deepest = c;
 			}
-			region[count++] = c;
-			if (cx > 1 && seen[c - 1] !== stamp && !solid[c - 1] && cy + 1 > row) {
-				seen[c - 1] = stamp;
+			if (cx > 1 && !solid[c - 1] && regionSeen[c - 1] !== stamp2 && spillSeen[c - 1] !== spillStamp) {
+				regionSeen[c - 1] = stamp2;
 				stack[top++] = c - 1;
 			}
-			if (cx < N && seen[c + 1] !== stamp && !solid[c + 1] && cy + 1 > row) {
-				seen[c + 1] = stamp;
+			if (cx < N && !solid[c + 1] && regionSeen[c + 1] !== stamp2 && spillSeen[c + 1] !== spillStamp) {
+				regionSeen[c + 1] = stamp2;
 				stack[top++] = c + 1;
 			}
-			if (cy > row && seen[c - W] !== stamp && !solid[c - W]) {
-				seen[c - W] = stamp;
+			if (cy > 0 && !solid[c - W] && regionSeen[c - W] !== stamp2 && spillSeen[c - W] !== spillStamp) {
+				regionSeen[c - W] = stamp2;
 				stack[top++] = c - W;
 			}
-			if (cy < N - 1 && seen[c + W] !== stamp && !solid[c + W]) {
-				seen[c + W] = stamp;
+			if (cy < N - 1 && !solid[c + W] && regionSeen[c + W] !== stamp2 && spillSeen[c + W] !== spillStamp) {
+				regionSeen[c + W] = stamp2;
 				stack[top++] = c + W;
 			}
 		}
-		for (let k = 0; k < count; k++) this.drop(body[region[k]]);
-		const b = this.addBody(deepest);
-		for (let k = 0; k < count; k++) {
-			const i = region[k], x = (i % W) - 1, y = ((i / W) | 0) - 1;
-			body[i] = b;
-			this.claim(b, x, y);
-			share[i] = 0;
-			wet[i] = 0;
-		}
-		this.place(b, amount);
+		return deepest;
 	}
 
-	/** Scene setup: leave the space at `cell` empty, replacing the water that held it. */
-	emptyAt(cell) {
-		const { N, W, solid, wet, body } = this;
-		const own = body[cell];
-		if (own && this.alive[own]) return this.drop(own);
-		let i = cell, y = ((cell / W) | 0) - 1;
-		while (y < N - 1 && !solid[i + W]) {
-			i += W;
-			y++;
-			if (wet[i]) return this.drop(body[i]);
+	/** Level at which the region below it holds exactly `target` (volume is monotone in L). */
+	bisectLevel(seedCell, target) {
+		if (target <= 0) return this.N;
+		// Inside a row the region is fixed and the volume is linear in L: pin one row with cheap halvings,
+		// jump with a secant step and refine once. Anything inexact falls back to plain bisection.
+		let lo = 0, hi = this.N;
+		for (let k = 0; k < 8; k++) {
+			const mid = 0.5 * (lo + hi);
+			if (this.regionVolume(seedCell, mid) >= target) lo = mid;
+			else hi = mid;
 		}
-	}
-
-	/** Remove a body: a scene edit or a merge replaced its water. */
-	drop(b) {
-		if (!b || !this.alive[b]) return;
-		this.alive[b] = 0;
-		this.volume[b] = 0;
-		for (let y = this.y0[b]; y <= this.y1[b]; y++)
-			for (let x = this.x0[b], i = (y + 1) * this.W + x + 1, e = this.x1[b]; x <= e; x++, i++)
-				if (this.body[i] === b) {
-					this.body[i] = 0;
-					this.share[i] = 0;
-					this.wet[i] = 0;
+		const m1 = 0.5 * (lo + hi);
+		const v1 = this.regionVolume(seedCell, m1);
+		const delta = Math.min(1e-3, hi - lo);
+		const m2 = m1 - delta;
+		const v2 = this.regionVolume(seedCell, m2);
+		const slope = (v2 - v1) / delta;
+		if (slope > 0) {
+			const L = m1 + (v1 - target) / slope;
+			if (L >= 0 && L <= this.N && Math.abs(L - m1) <= 1) {
+				const vL = this.regionVolume(seedCell, L);
+				const L2 = L + (vL - target) / slope;
+				if (L2 >= 0 && L2 <= this.N && Math.abs(L2 - L) <= 1e-6) {
+					const vL2 = this.regionVolume(seedCell, L2);
+					if (Math.abs(vL2 - target) <= 1e-9 * Math.max(1, Math.abs(target))) {
+						const near = Math.round(L2);
+						if (near >= 0 && near <= this.N && Math.abs(L2 - near) < 1e-9 && this.regionVolume(seedCell, near) === target) return near;
+						return L2;
+					}
 				}
+			}
+		}
+		for (let k = 8; k < 45; k++) {
+			const mid = 0.5 * (lo + hi);
+			if (this.regionVolume(seedCell, mid) >= target) lo = mid;
+			else hi = mid;
+		}
+		const L = 0.5 * (lo + hi);
+		// A level inside a row boundary is exact for integer targets; snapping keeps the whole-body books exact.
+		const near = Math.round(L);
+		if (near >= 0 && near <= this.N && Math.abs(L - near) < 1e-9 && this.regionVolume(seedCell, near) === target) return near;
+		return L;
 	}
-
-	/** One tick of volume. Each source group adds its rate to the body its water lands in, each sink group and the
-	 *  ambient drain take from the body that holds the cell. Only what fits and what is there is moved. */
-	exchange(rate, deplete, srcGroup, sinkGroup, srcSize, sinkSize) {
-		const { N, W, wet, body, drain, gain, loss, volume, groupStamp, groupBody } = this;
-		const amount = Math.max(0, rate) * TICK;
-		this.inflow = 0;
-		this.outflow = 0;
-		for (let b = 1; b <= this.bodies; b++) {
-			drain[b] = 0;
-			gain[b] = 0;
-			loss[b] = 0;
+	/** Capacities as cavity sizes, an upper bound no region can exceed. O(N^2). */
+	measureCapacities(n) {
+		const { N, W, fluid, capacity, cavOf, cavCount, seed } = this;
+		for (let k = 1; k <= n; k++) cavOf[k] = 0;
+		cavCount.fill(0);
+		// Identify each body's cavity by its seed cell: cells of a body created mid-relabel are not in `body` yet.
+		for (let k = 1; k <= n; k++) {
+			const s = seed[k];
+			if (s >= 0 && fluid[s]) cavOf[k] = fluid[s];
 		}
 		for (let y = 0; y < N; y++)
+			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
+				const c = fluid[i];
+				if (c) cavCount[c]++;
+			}
+		for (let k = 1; k <= n; k++) capacity[k] = cavOf[k] ? cavCount[cavOf[k]] : 0;
+	}
+
+	fillAll() {
+		for (let b = 1; b <= this.bodies; b++) this.volume[b] = this.capacity[b];
+	}
+
+	/** Levels and wet cells of every body from its volume. */
+	refresh() {
+		this.wet.fill(0);
+		for (let b = 1; b <= this.bodies; b++) this.place(b, this.volume[b]);
+	}
+
+	/** Set body b's volume, clamped to what its cavity holds, and derive its level and wet cells. */
+	place(b, amount) {
+		if (!this.componentMode) {
+			this.volume[b] = Math.max(0, Math.min(this.capacity[b], amount));
+			this.level[b] = this.levelOfBody(b);
+			this.paintWet(b);
+			return;
+		}
+		const n = this.bodies;
+		const ev = this.exactVols;
+		for (let k = 1; k <= n; k++) ev[k] = this.volume[k];
+		ev[b] = Math.max(0, Math.min(this.capacity[b], amount));
+		this.relabelComponents(false, ev);
+	}
+
+	/** Volume body b holds when its level sits at row `row`: every cell of that row and below. */
+	volumeBelow(b, row) {
+		let sum = 0;
+		for (let y = Math.max(row, this.y0[b]); y <= this.y1[b]; y++) sum += this.rowWidth(b, y);
+		return sum;
+	}
+
+	/** Level of body b, walking up from its bottom row until the volume is used up inside one row. */
+	levelOfBody(b) {
+		const target = this.volume[b];
+		let below = 0;
+		let topW = 0;
+		for (let y = this.y1[b]; y >= this.y0[b]; y--) {
+			const w = this.rowWidth(b, y);
+			if (!w) continue;
+			topW = w;
+			if (below + w >= target) return y + 1 - (target - below) / w;
+			below += w;
+		}
+		return topW > 0 ? this.y0[b] - (target - below) / topW : this.y0[b];
+	}
+
+	/** Backward-compatible alias. */
+	levelOf(b) {
+		return this.levelOfBody(b);
+	}
+
+	rowWidth(b, y) {
+		const { W, body } = this;
+		let n = 0;
+		for (let x = this.x0[b], i = (y + 1) * W + x + 1, e = this.x1[b]; x <= e; x++, i++) if (body[i] === b) n++;
+		return n;
+	}
+
+	paintWet(b) {
+		const { W, body, wet } = this, level = this.level[b];
+		for (let y = this.y0[b]; y <= this.y1[b]; y++)
+			for (let x = this.x0[b], i = (y + 1) * W + x + 1, e = this.x1[b]; x <= e; x++, i++)
+				if (body[i] === b) wet[i] = y + 1 - level > WET_MIN ? 1 : 0;
+		// Also mark cells immediately above y0[b] when level rises into a new row, so capture() keeps their share.
+		const top = Math.max(0, Math.floor(level));
+		for (let y = top; y < this.y0[b]; y++) {
+			if (y + 1 - level <= WET_MIN) continue;
+			for (let x = this.x0[b], i = (y + 1) * W + x + 1, e = this.x1[b]; x <= e; x++, i++)
+				if (!this.solid[i] && !body[i] && body[i + W] === b) {
+					body[i] = b;
+					wet[i] = 1;
+				}
+		}
+		if (top < this.y0[b]) this.y0[b] = top;
+	}
+
+	/** Share of cell i in row y under the level of its body, 0 to 1. */
+	fraction(i, y) {
+		const b = this.body[i];
+		if (!b) return 0;
+		return Math.min(1, Math.max(0, y + 1 - this.level[b]));
+	}
+
+	/** Put the water level of the body holding `cell` at row `row`: rows from there down are water. */
+	setLevelAt(cell, row) {
+		const { N, W, solid, wet, body, volume, level } = this;
+		if (solid[cell]) return;
+		if (!this.componentMode) {
+			const b = this.fluid[cell];
+			if (!b) return;
+			this.volume[b] = this.volumeBelow(b, row);
+			this.level[b] = this.levelOfBody(b);
+			this.paintWet(b);
+			return;
+		}
+		const b = body[cell];
+		if (!b) return;
+		// The volume whose region ends inside row `row`; every body counts its own cells only.
+		this.place(b, this.regionVolume(this.seed[b], row));
+	}
+
+	/** One tick of volume. Each source group adds `rate`, each sink group takes `rate` and the ambient drain takes from wet cells.
+	 *  Uses water-component bodies when `componentMode` is active; triggers relabel if a level crosses a row boundary. */
+	exchange(bodyIn, bodyOut, rate, deplete, srcGroup, sinkGroup, srcSize, sinkSize) {
+		const { N, W, fluid, body, wet, drain, volume, capacity, bodies } = this;
+		if (!this.componentMode) {
+			// Legacy cavity mode (0.6.2 fallback)
+			for (let b = 1; b <= bodies; b++) drain[b] = 0;
+			for (let y = 0; y < N; y++)
+				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) if (wet[i]) drain[fluid[i]] += deplete[i];
+			this.inflow = this.outflow = 0;
+			for (let b = 1; b <= bodies; b++) {
+				const before = volume[b];
+				const added = Math.min(bodyIn[b] * rate * TICK, capacity[b] - before);
+				const taken = Math.min((bodyOut[b] * rate + drain[b]) * TICK, before + added);
+				this.inflow += added;
+				this.outflow += taken;
+				if (added || taken) this.place(b, before + added - taken);
+			}
+			return;
+		}
+
+		// Count wet-body drain and map source/sink groups onto water bodies.
+		for (let b = 1; b <= bodies; b++) drain[b] = 0;
+		for (let y = 0; y < N; y++)
 			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) if (wet[i]) drain[body[i]] += deplete[i];
+
+		const addedByBody = new Float64Array(bodies + 1);
+		const takenByBody = new Float64Array(bodies + 1);
+		let newWet = false;
+		const drySeeds = [];
+
 		if (srcGroup && srcSize) {
-			const stamp = ++this.stamp;
+			const seen = new Uint8Array(srcSize.length);
 			for (let y = 0; y < N; y++)
 				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
 					const g = srcGroup[i];
-					if (!g || groupStamp[g] === stamp) continue;
-					groupStamp[g] = stamp;
-					const known = groupBody[g];
-					const b = known && this.alive[known] && volume[known] > WET_MIN ? known : this.bodyAt(i);
-					groupBody[g] = b;
-					gain[b] += amount;
+					if (!g || seen[g]) continue;
+					seen[g] = 1;
+					const b = body[i];
+					if (b) {
+						addedByBody[b] += rate * TICK;
+					} else {
+						drySeeds.push(i);
+						newWet = true;
+					}
 				}
 		}
+
 		if (sinkGroup && sinkSize) {
-			const stamp = ++this.stamp;
+			const seen = new Uint8Array(sinkSize.length);
 			for (let y = 0; y < N; y++)
 				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
 					const g = sinkGroup[i];
-					if (!g || groupStamp[g] === stamp) continue;
-					groupStamp[g] = stamp;
-					if (wet[i] && body[i]) loss[body[i]] += amount;
+					if (!g || seen[g]) continue;
+					seen[g] = 1;
+					const b = body[i];
+					if (b) takenByBody[b] += rate * TICK;
 				}
 		}
-		let changed = false;
-		for (let b = 1; b <= this.bodies; b++) {
-			if (!this.alive[b]) continue;
+
+		this.inflow = this.outflow = 0;
+		let changed = newWet;
+		const exactVols = this.exactVols;
+		for (let b = 1; b <= bodies; b++) {
 			const before = volume[b];
-			const added = Math.min(gain[b], Math.max(0, this.capacityOf(this.seed[b]) - before));
-			const taken = Math.min(loss[b] + drain[b] * TICK, before + added);
-			if (!added && !taken) continue;
+			const added = Math.min(addedByBody[b], Math.max(0, capacity[b] - before));
+			const taken = Math.min(takenByBody[b] + drain[b] * TICK, before + added);
+			exactVols[b] = before + added - taken;
 			this.inflow += added;
 			this.outflow += taken;
-			const row = Math.floor(this.level[b]);
-			this.place(b, before + added - taken);
-			if (this.blocked || Math.floor(this.level[b]) !== row) changed = true;
+			if (added || taken) changed = true;
 		}
-		// A body that reached another one, or left a row behind, needs its bodies re-derived from the water map.
-		if (changed) this.relabelBodies();
-	}
-
-	/** Bodies that hold water now, for the status line. */
-	liveCount() {
-		let n = 0;
-		for (let b = 1; b <= this.bodies; b++) if (this.alive[b]) n++;
-		return n;
+		if (newWet) {
+			for (const cell of drySeeds) {
+				const amount = Math.min(1, rate * TICK);
+				this.inflow += amount;
+				wet[cell] = 1;
+				this.prevFrac[cell] = amount;
+			}
+			this.relabelComponents(true, changed ? exactVols : null);
+			return;
+		}
+		if (changed) this.relabelComponents(false, exactVols);
 	}
 
 	totalVolume() {
 		let sum = 0;
-		for (let b = 1; b <= this.bodies; b++) if (this.alive[b]) sum += this.volume[b];
+		for (let b = 1; b <= this.bodies; b++) sum += this.volume[b];
 		return sum;
-	}
-
-	/** Share of a cell under the water, 0 to 1: the probe reads it in the surface row. */
-	fraction(i) {
-		return this.share[i];
 	}
 }

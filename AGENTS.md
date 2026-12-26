@@ -59,9 +59,9 @@ getObj().data().action()
 	scene-maps.js — owns seeded noise, map helpers, the room and vertical-cell builders and the maze generator shared by both scene builders. edit for noise params, map helpers, vertical strips, maze.
 	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
 	water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and water constants.
-	surface.js — owns the free water surface: bodies of water, each with one level, a footprint it fills and a volume; wet cells, relabel, source/sink/drain exchange. edit for the level rule, footprint growth, relabel, volume exchange.
+	surface.js — owns the free water surface: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
 	scenes.js — owns gas defaults and the noise/flat/vertical/maze/house scenes. edit for gas scene parameters.
-	water-scenes.js — owns liquid defaults and the noise/flat/vertical/maze/tank/utube scenes. edit for liquid scene parameters and route fixtures.
+	water-scenes.js — owns liquid defaults and the noise/flat/vertical/maze scenes. edit for liquid scene parameters and route fixtures.
 	run.js — owns the running simulation of a page and its solver modes (the gas|liquid switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.
 	playback.js — owns scene buttons (rebuilt on a solver switch), pause, step, restart, speed, tracers. header.js: solver switch, grid and momentum of index.html.
 	panels.js — owns the views: markup, picker, legend, tools per field. pointer.js: strokes; a `builder` takes them over on build.html.
@@ -154,7 +154,6 @@ the root runs a `gas | liquid` switch; `experiments/logs/root.log` and `experime
 `gas.js` and `water.js` share `constants.js` and `scene-maps.js` so both load in one page; `run.gas.liquid` selects the water path through the shared GUI. The header switch calls `run.setMode`, which rebuilds the solver and reloads the scene.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
 `par.gravity` (header checkbox) is the body force of both solvers; the `vertical` scenes preset it on, every other scene inherits the user's choice like `momentum`.
-`surface.js` is the free surface: `par.surface` is off by default and only the tank and U-tube scenes turn it on, `levels` state where a scene's chambers start. A body spills over a divider into the chamber beside it and splits again when its level drops, because bodies are re-derived from the wet cells on a merge or row change. The velocity solver stays full-domain: a source and a sink in different cavities jet nothing, and the spill bulk-equalises instead of trickling (limits listed in the 0.6.3 plan).
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 

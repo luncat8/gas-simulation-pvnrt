@@ -81,17 +81,24 @@ const WATER_SCENES = {
 	},
 	tank: {
 		label: "Tank",
-		// Divider from the floor to half height (row 32), source in the left chamber and sink low in the right one.
-		// The left chamber starts a row under the divider top, so it overflows into the sink chamber within a few
-		// seconds; the two then hold one level until the sink has drained them apart again.
+		// Divider from bottom to half height (row 32): source in left chamber, sink in right chamber.
+		// Left starts just below the divider top so water overflows into the right chamber soon after start.
 		build(g) {
-			const { N, W, type } = g, s = N / 64;
-			room(g, 0, 0, 63, 63);
-			for (let y = 32 * s; y < 63 * s; y++) type.fill(SOLID, (y + 1) * W + 32 * s + 1, (y + 1) * W + 33 * s + 1);
-			block(g, 0.25, 0.8, 2, SOURCE);
-			block(g, 0.75, 0.85, 2, SINK);
-			const left = (50 * s + 1) * W + 16 * s + 1, right = (50 * s + 1) * W + 48 * s + 1;
-			return { par: { surface: true, gravity: true, depletion: 0, sinkSource: 24 }, pin: [0.25, 0.6], levels: [[left, 34 * s], [right, N]] };
+			// Half-height divider from the bottom; wall thickness scales with the grid like room() does.
+			// Source in the left chamber, sink in the right chamber.
+			// Left starts just below the divider top so water overflows into the right chamber soon after start.
+			const { N, W, type } = g, s = Math.max(1, Math.round(N / 64));
+			for (let y = 0; y < N; y++)
+				for (let x = 0; x < N; x++)
+					type[(y + 1) * W + x + 1] = x < s || y < s || x >= N - s || y >= N - s ? SOLID : 0;
+			const mid = Math.round(N / 2);
+			for (let y = mid; y < N - s; y++)
+				for (let x = mid; x < mid + s; x++) type[(y + 1) * W + x + 1] = SOLID;
+			block(g, 0.25, 0.75, 2, SOURCE);
+			block(g, 0.75, 0.75, 2, SINK);
+			const left = (Math.round(0.75 * N) + 1) * W + Math.round(0.25 * N) + 1;
+			const right = (Math.round(0.75 * N) + 1) * W + Math.round(0.75 * N) + 1;
+			return { par: { surface: true, gravity: true, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
 		},
 	},
 };

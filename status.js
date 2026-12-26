@@ -54,11 +54,10 @@ function setupStatus() {
 			setText(probeEl, "Point at a view to read a cell.");
 		}
 		if (liquid) {
-			const bodies = g.par.surface ? `, ${g.surfaces.liveCount()} water bodies` : "";
 			setText(
 				massEl,
-				`${g.time.toFixed(1)} s simulated, ${g.volume.toFixed(1)} cell volumes in the box` +
-				`${bodies} (in ${g.sourceCurrent.toFixed(2)}/s, out ${g.sinkCurrent.toFixed(2)}/s, ${g.volumeOut.toFixed(1)} drained, max divergence ${fmt(g.divMax)})`,
+				`${g.time.toFixed(1)} s simulated, ${g.volume.toFixed(1)} cell volumes in the box ` +
+				`(in ${g.sourceCurrent.toFixed(2)}/s, out ${g.sinkCurrent.toFixed(2)}/s, ${g.volumeOut.toFixed(1)} drained, max divergence ${fmt(g.divMax)})`,
 			);
 		} else {
 			const error = (g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
