@@ -31,13 +31,13 @@
 					Gravity
 				</label>
 			</span>
-			<span id="force-row" class="group" hidden>
-				<label class="slider" title="Downward acceleration in cells/s². Its uniform part becomes depth pressure; the temperature-dependent part drives convection. Friction remains the drag control with momentum off.">
+			<span id="force-row" class="group">
+				<label class="slider" id="gforce-row" title="Downward body force multiplier. Sets the hydrostatic pressure gradient and scale height">
 					<span>Body force</span>
 					<input type="range" id="opt-gforce" min="0" max="3" step="0.05" />
 					<span class="slider-text" id="opt-gforce-text"></span>
 				</label>
-				<label class="slider" title="Thermal buoyancy gain: how strongly temperature differences drive flow (hot rises, cold sinks). 0 disables only this coupling, not gravity.">
+				<label class="slider" id="buoyancy-row" title="Thermal buoyancy multiplier: how strongly temperature differences drive flow (hot rises, cold sinks). 1 is natural ideal gas; 0 disables buoyancy without removing hydrostatic pressure.">
 					<span>Buoyancy</span>
 					<input type="range" id="opt-buoyancy" min="0" max="4" step="0.05" />
 					<span class="slider-text" id="opt-buoyancy-text"></span>

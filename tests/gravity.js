@@ -26,7 +26,7 @@ function box(par = {}) {
 // Ratio of the band means 9 cells inside the walls against the isothermal column of the same span.
 function stratify(g) {
 	const top = mean(g, g.p, rows(g, 2, 6)), bottom = mean(g, g.p, rows(g, g.N - 7, g.N - 3));
-	const height = (R * T0) / ((BUOYANCY * 64) / g.N);
+	const height = (R * T0) / (((BUOYANCY * 64) / g.N) * (g.par.gForce ?? 1));
 	return { ratio: bottom / top, expected: Math.exp((g.N - 9) / height) };
 }
 
@@ -56,10 +56,10 @@ function heatCentre(g) {
 	return num / den;
 }
 
-function blobShift(momentum, gravity, hot, seconds) {
-	const g = box({ gravity, momentum });
+function blobShift(momentum, gravity, hot, seconds, extra = {}, settle = 8) {
+	const g = box({ gravity, momentum, ...extra });
 	g.fric.fill(VERTICAL_FRICTION);
-	run(g, 8);
+	run(g, settle);
 	blob(g, 32, 40, 12, hot);
 	const before = heatCentre(g);
 	run(g, seconds);
@@ -112,6 +112,38 @@ describe("buoyant blobs", () => {
 			assert.ok(Math.abs(coldStill) < 1e-6, `cold control ${coldStill}`);
 		});
 	}
+});
+
+describe("gForce and buoyancy controls", () => {
+	it("disables gravity and buoyancy when gForce is 0", () => {
+		const hot = blobShift(true, true, true, 5, { gForce: 0, buoyancy: 4 });
+		assert.ok(Math.abs(hot) < 1e-6, `hot shift with gForce 0: ${hot}`);
+	});
+
+	it("keeps hydrostatic pressure and cancels thermal buoyancy when buoyancy is 0", () => {
+		for (const momentum of [true, false]) {
+			const settle = momentum ? 30 : 80, seconds = momentum ? 5 : 20;
+			const hot = blobShift(momentum, true, true, seconds, { buoyancy: 0 }, settle);
+			const cold = blobShift(momentum, true, false, seconds, { buoyancy: 0 }, settle);
+			assert.ok(Math.abs(hot) < 0.5, `hot shift buoyancy=0 momentum=${momentum}: ${hot}`);
+			assert.ok(Math.abs(cold) < 0.5, `cold shift buoyancy=0 momentum=${momentum}: ${cold}`);
+		}
+		const g = box({ gravity: true, buoyancy: 0 });
+		run(g, 30);
+		const { ratio, expected } = stratify(g);
+		assert.ok(Math.abs(ratio / expected - 1) < 0.01, `ratio ${ratio} vs ${expected}`);
+	});
+
+	it("drives stronger convection as buoyancy increases from 1 to 2", () => {
+		const hot1 = blobShift(true, true, true, 3, { buoyancy: 1 });
+		const hot2 = blobShift(true, true, true, 3, { buoyancy: 2 });
+		assert.ok(hot2 < hot1 - 1, `hot2 ${hot2} should rise faster than hot1 ${hot1}`);
+	});
+
+	it("defaults gas to gForce 1.5 and buoyancy 2", () => {
+		assert.equal(DEFAULTS.gForce, 1.5);
+		assert.equal(DEFAULTS.buoyancy, 2);
+	});
 });
 
 describe("vertical scene", () => {

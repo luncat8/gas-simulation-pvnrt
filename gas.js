@@ -353,12 +353,15 @@ class Gas {
 	// Everything that opposes motion goes into the denominator, so no friction or speed can make it blow
 	// up. Viscosity is isotropic instead of upwind per axis: that is what keeps round jets round.
 	// Faces of a wall never move, so nothing gets through it. Gravity joins the push on the vertical
-	// axis, so a hot cell rises against friction to a terminal speed and the hydrostatic gradient cancels it.
+	// axis: `gForce` scales it, and `buoyancy` scales the thermal deviation around tMean (1 = natural
+	// ideal gas, 0 = cancels thermal buoyancy while keeping hydrostatic pressure).
 	velocity(a, c, next, s, t) {
-		const { N, W, n, p, fric, solid, par, dt } = this;
+		const { N, W, n, U, p, fric, solid, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, half = 0.5 * dt, ib = 1 / (BOOST * BOOST);
-		const body = s === W && par.gravity ? (BUOYANCY * 64) / N : 0;
+		const base = s === W && par.gravity ? ((BUOYANCY * 64) / N) * (par.gForce ?? 1) : 0;
+		const extra = base ? (par.buoyancy ?? 1) - 1 : 0;
+		const tRef = this.tMean > T_MIN ? this.tMean : T_MIN;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
@@ -380,6 +383,7 @@ class Gas {
 				const nu = VISCOSITY + half * v2
 					+ SHEAR * Math.sqrt((d1 * d1 + d2 * d2) + (d3 * d3 + d4 * d4) + 0.5 * (d5 * d5 + d6 * d6));
 
+				const body = extra ? base * (1 - extra * (n0 > 0 ? (U[i] + U[j]) / (n0 * tRef) - 1 : 0)) : base;
 				let gain = (2 * push) / (inertia + EMPTY) + body
 					- 0.5 * (a0 * (ap - am) + cr * (tp - tm))
 					+ nu * ((am + ap) + (tm + tp));
@@ -396,10 +400,12 @@ class Gas {
 	// The body force enters as the push it is worth, 0.5 * inertia * body, the inverse of the momentum
 	// pass gain, so both passes share one hydrostatic balance and a settled box never jolts on a switch.
 	seep(next, s, t) {
-		const { N, W, n, p, fric, solid, par, dt } = this;
+		const { N, W, n, U, p, fric, solid, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, least = dt / SPREAD_MAX;
-		const body = s === W && par.gravity ? (BUOYANCY * 64) / N : 0;
+		const base = s === W && par.gravity ? ((BUOYANCY * 64) / N) * (par.gForce ?? 1) : 0;
+		const extra = base ? (par.buoyancy ?? 1) - 1 : 0;
+		const tRef = this.tMean > T_MIN ? this.tMean : T_MIN;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
@@ -415,6 +421,7 @@ class Gas {
 				// P/n is the speed of sound squared, so this floor caps the diffusion per substep.
 				const total = mid * sum + ISO * ((lo ? sum : p[i - t] + p[j - t]) + (hi ? sum : p[i + t] + p[j + t]));
 				const floor = 0.5 * least * total;
+				const body = extra ? base * (1 - extra * (n0 > 0 ? (U[i] + U[j]) / (n0 * tRef) - 1 : 0)) : base;
 				next[i] = (push + 0.5 * inertia * body) / ((resist > floor ? resist : floor) + EMPTY);
 			}
 		this.close(next, s, t);

@@ -320,7 +320,7 @@ describe("gravity", () => {
 		assert.ok(top < 0 && bottom > 0, `top ${top} bottom ${bottom}`);
 		const lean = (mid - top) / (bottom - mid);
 		assert.ok(Math.abs(lean - 14 / 13) < 0.02, `profile bends: ${lean}`);
-		const expected = 27 * g.dt * (GRAVITY * 64) / g.N;
+		const expected = 27 * g.dt * ((GRAVITY * 64) / g.N) * (g.par.gForce ?? 1);
 		assert.ok(Math.abs((bottom - top) / expected - 1) < 0.05, `span ${bottom - top} vs ${expected}`);
 		assert.ok(g.sMax < 0.02, `speed ${g.sMax}`);
 		assert.ok(g.tMax - g.tMin < 1e-3, `temperature spread ${g.tMax - g.tMin}`);

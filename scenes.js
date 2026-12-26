@@ -4,8 +4,8 @@
 const DEFAULTS = {
 	momentum: true,
 	gravity: false, // body force on the v faces: hot gas rises, cold sinks, pressure grows with depth
-	gForce: 1, // liquid body-force multiplier; retained when switching solvers
-	buoyancy: 1, // liquid thermal-buoyancy multiplier; retained when switching solvers
+	gForce: 1.5, // multiplier on the downward body force (body force = BUOYANCY * gForce)
+	buoyancy: 2, // multiplier on thermal buoyancy (1 = natural ideal gas, 0 = none)
 	depletion: 0.1,
 	srcP: 1000,
 	srcT: 300,

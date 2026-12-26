@@ -4,8 +4,8 @@
 const WATER_DEFAULTS = {
 	momentum: true,
 	gravity: false, // body force on the v faces: the projection holds it as a pressure growing with depth
-	gForce: 1, // multiplier on the downward body force (body force = GRAVITY * gForce)
-	buoyancy: 1, // multiplier on the Boussinesq gain: how strongly temperature drives up/down flow
+	gForce: 1.5, // multiplier on the downward body force (body force = GRAVITY * gForce)
+	buoyancy: 2, // multiplier on the Boussinesq gain: how strongly temperature drives up/down flow
 	depletion: 0.01,
 	sinkSource: 8,
 	srcT: 300,
