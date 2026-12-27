@@ -47,7 +47,7 @@ const VIEW_MARKUP = `
 				</label>
 				<label class="slider tool-sinksource-row" hidden>
 					<span>Sink / source</span>
-					<input type="range" class="tool-sinksource" min="0" max="24" step="1" />
+					<input type="range" class="tool-sinksource" min="0" max="128" step="1" />
 					<span class="slider-text tool-sinksource-text"></span>
 				</label>
 				<div class="tools-row" style="margin-top:0.625rem">

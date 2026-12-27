@@ -562,18 +562,33 @@ describe("U-tube scene", () => {
 		const g = new Water(64, { ...DEFAULTS });
 		loadScene(g, "utube");
 		assert.equal(g.par.surface, "fill");
+		assert.equal(g.par.fricRate, 0.05, "dam starts below the wall threshold, seeping");
 		const left = index(g, 16, 40), right = index(g, 48, 40);
 		assert.ok(g.wet[index(g, 16, 30)] && !g.wet[index(g, 16, 20)], "left level at row 22");
 		assert.equal(g.submerged(right), 0);
 		const before = g.volume;
 		run(g, 120);
 		assert.ok(Math.abs(g.volume - before) < 1e-3, `volume ${before} -> ${g.volume}`);
-		assert.notEqual(g.fluid[left], g.fluid[right]);
 		for (let y = 0; y < 64; y++) g.fric[index(g, 32, y)] = 0;
 		g.markSolid();
 		assert.equal(g.fluid[left], g.fluid[right]);
 		assert.ok(Math.abs(g.volume - before) < 1e-3);
 		assert.ok(finite(g));
+	});
+
+	it("places both chamber levels when the load's friction rate opens the dam", () => {
+		// Regression: Rate=0 (or the 0.05 start) merges the chambers into one cavity, and the right
+		// chamber's empty level used to empty the left one's water on resolution change.
+		for (const userPar of [{ fricRate: 0 }, { fricOn: false }]) {
+			const g = new Water(64, { ...DEFAULTS });
+			loadScene(g, "utube", undefined, userPar);
+			assert.equal(g.volume, 1271, `volume with ${JSON.stringify(userPar)}`);
+			assert.ok(g.wet[index(g, 16, 30)], "left chamber holds its water");
+			assert.equal(g.submerged(index(g, 48, 40)), 0, "right chamber starts empty");
+			run(g, 600);
+			assert.ok(g.fillSurface.fill[index(g, 48, 60)] > 0, "water crosses the open dam");
+			assert.ok(finite(g));
+		}
 	});
 });
 
@@ -765,6 +780,8 @@ describe("fractional fill surface (0.6.1)", () => {
 	it("equalises the U-tube through the channel, not instantly", () => {
 		const g = new Water(64, { ...DEFAULTS });
 		loadScene(g, "utube");
+		g.par.fricRate = 1; // close the seeping dam so the opening below is the only path
+		g.markSolid();
 		assert.equal(colSum(g, 48), 0, "right chamber starts empty");
 		run(g, 120);
 		const volume = fillSum(g).sum;

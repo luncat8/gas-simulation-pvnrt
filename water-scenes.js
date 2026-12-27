@@ -83,7 +83,9 @@ const WATER_SCENES = {
 			// Left filled to two thirds of the chamber height, right empty: the barrier opening shows the levels meet.
 			// gForce rides the grid like the other per-cell scene rates: without it the finer grids drain the
 			// head through a longer channel at a weaker pull and equalisation stalls (findings: free surface).
-			return { par: { surface: "fill", gravity: true, gForce: 3 * s, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
+			// The dam starts at a very small friction rate, below the solid threshold: water seeps through it
+			// slowly, and the friction view shows the rate to lower (or raise, to close the dam again).
+			return { views: ["friction", "temperature", "speed"], par: { surface: "fill", gravity: true, gForce: 3 * s, depletion: 0, fricRate: 0.05 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
 		},
 	},
 	upwelling: {
@@ -91,11 +93,13 @@ const WATER_SCENES = {
 		profile: "fill",
 		// A hot submerged source in a part-filled tank: the fill surface can show the rising plume and its hill.
 		build(g) {
-			const { N } = g;
+			const { N } = g, s = Math.max(1, N / 64);
 			room(g, 0, 0, 63, 63);
 			block(g, 0.5, 0.85, 4, SOURCE);
 			const seed = (Math.round(0.75 * N) + 1) * g.W + Math.round(0.25 * N) + 1;
-			return { par: { surface: "fill", gravity: true, gForce: 2, depletion: 0, srcT: 500, soak: 0 }, pin: [0.5, 0.4], levels: [[seed, Math.round(0.55 * N)]] };
+			// Buoyancy rides the grid, not gForce: the per-cell buoyant pull falls as 64/N, while scaling the
+			// hydrostatic force instead dips the surface at 128 (measured, findings: free surface).
+			return { par: { surface: "fill", gravity: true, gForce: 2, buoyancy: 2 * s, depletion: 0, srcT: 500, soak: 0 }, pin: [0.5, 0.4], levels: [[seed, Math.round(0.55 * N)]] };
 		},
 	},
 	tank: {
@@ -118,7 +122,9 @@ const WATER_SCENES = {
 			block(g, 0.75, 0.75, 2, SINK);
 			const left = (Math.round(0.75 * N) + 1) * W + Math.round(0.25 * N) + 1;
 			const right = (Math.round(0.75 * N) + 1) * W + Math.round(0.75 * N) + 1;
-			return { par: { surface: "level", gravity: true, depletion: 0, srcT: 500 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
+			// Body force and source rate ride the grid: gravity per cell falls as 64/N, and the volume up to
+			// the crest grows as N^2 while the source adds a fixed volume per second.
+			return { par: { surface: "level", gravity: true, gForce: 1.5 * s, sinkSource: 8 * s * s, depletion: 0, srcT: 500 }, pin: [0.25, 0.6], levels: [[left, Math.round(0.5625 * N)], [right, N]] };
 		},
 	},
 };
@@ -136,7 +142,19 @@ function loadWaterScene(g, id, scenes = WATER_SCENES, userPar) {
 	const profile = scene.profile || g.par.surface || false;
 	g.setSurfaceMode(profile === "full" ? false : profile);
 	g.markSolid();
-	for (const [cell, row] of setup.levels ?? []) g.setLevel(cell, row);
+	// Place levels with the friction walls solid, whatever rate this load carries: below the wall threshold
+	// the chambers merge into one cavity and a later level would empty an earlier chamber (Rate=0 reload).
+	const levels = setup.levels ?? [];
+	if (levels.length) {
+		const { fricOn, fricRate } = g.par;
+		g.par.fricOn = true;
+		g.par.fricRate = Math.max(1, fricRate);
+		g.markSolid();
+		for (const [cell, row] of levels) g.setLevel(cell, row);
+		g.par.fricOn = fricOn;
+		g.par.fricRate = fricRate;
+		g.markSolid();
+	}
 	g.measureGround();
 	rememberSceneParameters(g, explicit, WATER_DEFAULTS, ["surface"]);
 	return setup;

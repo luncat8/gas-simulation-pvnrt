@@ -63,6 +63,32 @@ describe("scene-local liquid profiles", () => {
 		assert.equal(run.gas.par.gForce, 12);
 	});
 
+	it("starts the U-tube seeping, on the friction view", () => {
+		const run = makeRun();
+		run.load("utube", 64);
+		assert.equal(run.gas.par.fricRate, 0.05);
+		assert.equal(run.setup.views[0], "friction");
+		assert.ok(run.gas.volume > 0, "levels placed despite the sub-threshold dam rate");
+		run.set({ fricRate: 0 });
+		run.load("utube", 128);
+		assert.equal(run.gas.volume, 1271 * 4, "resolution change after Rate=0 keeps the water");
+	});
+
+	it("scales tank and upwelling drive with the grid", () => {
+		const run = makeRun();
+		run.load("tank", 128);
+		assert.equal(run.gas.par.gForce, 3);
+		assert.equal(run.gas.par.sinkSource, 32);
+		run.load("tank", 256);
+		assert.equal(run.gas.par.gForce, 6);
+		assert.equal(run.gas.par.sinkSource, 128);
+		run.load("upwelling", 128);
+		assert.equal(run.gas.par.gForce, 2);
+		assert.equal(run.gas.par.buoyancy, 4);
+		run.load("upwelling", 256);
+		assert.equal(run.gas.par.buoyancy, 8);
+	});
+
 	it("restores U-tube state after restart and resolution changes", () => {
 		const run = makeRun();
 		run.load("utube", 64);
