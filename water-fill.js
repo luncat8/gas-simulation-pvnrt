@@ -149,7 +149,12 @@ class FractionalSurface {
 	 *  Fluxes are precomputed from the snapshot, then applied with per-cell joint limiting.
 	 *  A flux carries the donor's covered share of the raw projected face velocity: the momentum
 	 *  field is openness-scaled in project(), but volume crosses a face in proportion to the
-	 *  donor cell's coverage of it, which is also what lets a front enter a dry cell at full speed. */
+	 *  donor cell's coverage of it, which is also what lets a front enter a dry cell at full speed.
+	 *  Downward, a thin donor's coverage is boosted toward the face's openness: outside the
+	 *  pressure domain its faces carry almost no velocity (openness scaling keeps gravity from
+	 *  accumulating there), so plain donor weighting leaves a film hanging over a falling
+	 *  surface for tens of seconds. The boost factor is bounded (at most 4x, at fill 0), so it
+	 *  cannot amplify without limit as the film thins the way a coverage floor would. */
 	transport(u, v, dt) {
 		const { N, W, solid, fill, fluxX, fluxY, outTot, inTot, scaleOut, scaleIn, wet } = this;
 		for (let y = 1; y <= N; y++)
@@ -164,7 +169,7 @@ class FractionalSurface {
 				if (y === N || solid[i] || solid[down]) fluxY[i] = 0;
 				else {
 					const a = v[i];
-					fluxY[i] = a >= 0 ? a * dt * fill[i] : a * dt * fill[down];
+					fluxY[i] = a >= 0 ? a * dt * Math.min(1, fill[i] * (4 - 3 * fill[i])) : a * dt * fill[down];
 				}
 			}
 		for (let round = 0; round < 2; round++) {

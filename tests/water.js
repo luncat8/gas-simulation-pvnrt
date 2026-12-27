@@ -760,6 +760,24 @@ describe("fractional fill surface (0.6.1)", () => {
 			equalised = Math.abs(colSum(g, 48) - colSum(g, 16)) <= 2;
 		}
 		assert.ok(equalised, "fill-weighted levels meet within 2 cells");
+		run(g, 900);
+		// The falling left surface sheds a thin film; donor-weighted transport alone left it
+		// hanging in the air for tens of seconds. What remains may sit on the surface layer
+		// (one row above bulk) but not float above it.
+		const fill = g.fillSurface.fill;
+		let airborne = 0;
+		for (let x = 0; x < 64; x++) {
+			let top = 64;
+			for (let y = 0; y < 64; y++) {
+				const i = index(g, x, y);
+				if (!g.solid[i] && fill[i] > 0.5) { top = y; break; }
+			}
+			for (let y = 0; y < top - 1; y++) {
+				const i = index(g, x, y);
+				if (!g.solid[i] && fill[i] > 1e-3 && fill[i] <= 0.5) airborne += fill[i];
+			}
+		}
+		assert.ok(airborne < 1, `thin film hanging in air: ${airborne.toFixed(2)} cells of water`);
 		assert.ok(Math.abs(fillSum(g).sum - volume) < 0.5, `volume ${volume} -> ${fillSum(g).sum}`);
 		assert.ok(finite(g));
 	});
