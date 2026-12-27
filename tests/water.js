@@ -800,4 +800,17 @@ describe("fractional fill surface (0.6.1)", () => {
 		assert.ok(Math.abs(fillSum(g).sum - volume) < 0.5, `volume ${volume} -> ${fillSum(g).sum}`);
 		assert.ok(finite(g));
 	});
+
+	it("meets the equalisation target: level difference under 20% ten seconds after the barrier opens", () => {
+		const g = new Water(64, { ...DEFAULTS });
+		loadScene(g, "utube");
+		run(g, 120);
+		const initial = Math.abs(colSum(g, 48) - colSum(g, 16));
+		for (let y = 0; y < 64; y++) g.fric[index(g, 32, y)] = 0;
+		g.markSolid();
+		run(g, 600);
+		const ratio = Math.abs(colSum(g, 48) - colSum(g, 16)) / initial;
+		assert.ok(ratio < 0.2, `level difference after 10 s: ${(ratio * 100).toFixed(1)}%`);
+		assert.ok(finite(g));
+	});
 });

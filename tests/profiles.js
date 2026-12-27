@@ -42,17 +42,25 @@ describe("scene-local liquid profiles", () => {
 		loadScene(g, "utube", undefined, {});
 		assert.equal(g.profile, "fill");
 		assert.equal(g.par.gravity, true);
-		assert.equal(g.par.gForce, 2);
+		assert.equal(g.par.gForce, 3);
 		loadScene(g, "flat", undefined, {});
 		assert.equal(g.profile, "full");
 		assert.equal(g.par.gravity, false);
 		assert.equal(g.par.gForce, 1.5);
-		loadScene(g, "utube", undefined, { gravity: false, gForce: 3 });
+		loadScene(g, "utube", undefined, { gravity: false, gForce: 1.5 });
 		assert.equal(g.par.gravity, true);
-		assert.equal(g.par.gForce, 2);
-		loadScene(g, "flat", undefined, { gravity: false, gForce: 3 });
-		assert.equal(g.par.gravity, false);
 		assert.equal(g.par.gForce, 3);
+		loadScene(g, "flat", undefined, { gravity: false, gForce: 1.5 });
+		assert.equal(g.par.gravity, false);
+		assert.equal(g.par.gForce, 1.5);
+	});
+
+	it("scales the U-tube body force with the grid", () => {
+		const run = makeRun();
+		run.load("utube", 128);
+		assert.equal(run.gas.par.gForce, 6);
+		run.load("utube", 256);
+		assert.equal(run.gas.par.gForce, 12);
 	});
 
 	it("restores U-tube state after restart and resolution changes", () => {
@@ -74,18 +82,18 @@ describe("scene-local liquid profiles", () => {
 
 	it("carries explicit user settings without carrying scene presets", () => {
 		const run = makeRun();
-		run.set({ gravity: false, gForce: 3, momentum: false });
+		run.set({ gravity: false, gForce: 1.5, momentum: false });
 		run.load("flat", 64);
 		assert.equal(run.gas.par.gravity, false);
-		assert.equal(run.gas.par.gForce, 3);
+		assert.equal(run.gas.par.gForce, 1.5);
 		assert.equal(run.gas.par.momentum, false);
 		run.load("utube", 64);
 		assert.equal(run.gas.par.gravity, true);
-		assert.equal(run.gas.par.gForce, 2);
+		assert.equal(run.gas.par.gForce, 3);
 		assert.equal(run.gas.par.momentum, false);
 		run.load("flat", 64);
 		assert.equal(run.gas.par.gravity, false);
-		assert.equal(run.gas.par.gForce, 3);
+		assert.equal(run.gas.par.gForce, 1.5);
 		assert.ok(!run.gas.fillSurface);
 		run.load("tank", 64);
 		assert.equal(run.gas.profile, "level");
@@ -116,12 +124,12 @@ describe("scene-local liquid profiles", () => {
 			const g = new Water(64, { ...DEFAULTS });
 			loadScene(g, from, undefined, {});
 			g.par.gravity = false;
-			g.par.gForce = 3;
+			g.par.gForce = 4; // distinct from every scene preset and the default, so the edit is always visible
 			g.par.momentum = false;
 			g.par.surface = "fill"; // scene-local: this edit must not select the next scene's profile
 			loadScene(g, to);
 			const expected = new Water(64, { ...DEFAULTS });
-			loadScene(expected, to, undefined, { gravity: false, gForce: 3, momentum: false });
+			loadScene(expected, to, undefined, { gravity: false, gForce: 4, momentum: false });
 			assert.deepEqual(waterState(g), waterState(expected), `${from} -> ${to}`);
 		}
 	});

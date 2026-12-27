@@ -81,7 +81,9 @@ const WATER_SCENES = {
 			for (let y = 54 * s; y < 63 * s; y++) fric.fill(MAZE_WALL, (y + 1) * W + 32 * s + 1, (y + 1) * W + 33 * s + 1);
 			const left = (40 * s + 1) * W + 16 * s + 1, right = (40 * s + 1) * W + 48 * s + 1;
 			// Left filled to two thirds of the chamber height, right empty: the barrier opening shows the levels meet.
-			return { par: { surface: "fill", gravity: true, gForce: 2, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
+			// gForce rides the grid like the other per-cell scene rates: without it the finer grids drain the
+			// head through a longer channel at a weaker pull and equalisation stalls (findings: free surface).
+			return { par: { surface: "fill", gravity: true, gForce: 3 * s, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
 		},
 	},
 	upwelling: {
