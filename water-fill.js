@@ -4,6 +4,13 @@
 // Below FILL_EPS a cell is air: residue sloshing through the surface layer is not water yet, and wet
 // labels (rebuilt only when a crossing happens) are what the pressure correction and body pairing read.
 const FILL_EPS = 1e-3;
+// Fall speed of detached water. A droplet is not connected to the pressurised body, so nothing balances
+// its weight: it falls at its own terminal speed instead of the ~1.7 cells/s the openness scaling leaves.
+// A free fall of h cells under per-cell gravity g = GRAVITY * 64 / N reaches sqrt(2 g h) ~ sqrt(N), so the
+// cap rides the grid to keep the same fall in screen units; 26 is the fastest that still fits one substep
+// (CFL 0.45 of a 1/60 s tick).
+const FALL_SPEED = 16;
+const FALL_SPEED_MAX = 26;
 
 /** Volume-fraction surface. Shares the FreeSurface interface Water calls (wet, body, prevFrac,
  *  capture/relabel, totalVolume, fraction, setLevelAt, exchange) so the solver swaps modes at
@@ -27,6 +34,8 @@ class FractionalSurface {
 		this.prevFrac = new Float64Array(W * W);
 		this.wet = new Uint8Array(W * W);
 		this.bulk = new Uint8Array(W * W); // pressure domain: bulk cells only, thin surface cells count as air there
+		this.detached = new Uint8Array(W * W); // wet with only air below: free-falling, no pressure support
+		this.fallSpeed = Math.min(FALL_SPEED_MAX, FALL_SPEED * Math.sqrt(N / 64));
 		this.body = new Int32Array(W * W);
 		this.volume = new Float64Array(W * W + 2);
 		this.anchored = new Uint8Array(W * W + 2); // body touches air: its pressure needs no mean correction
@@ -58,6 +67,20 @@ class FractionalSurface {
 	/** Share of cell i under the water: the fill itself, in every row. */
 	fraction(i) {
 		return this.solid[i] ? 0 : Math.min(1, Math.max(0, this.fill[i]));
+	}
+
+	/** Wet cells with air below and nothing but wet cells under them either: a drop or a jet in flight.
+	 *  Bottom-up so a chain of wet cells above the same gap shares the flag, and a supported surface
+	 *  film (a wet cell below) never does — that film is the pressurised body's boundary, and letting
+	 *  its velocity go unscaled is what pumps a still tank's surface (findings: free surface).
+	 *  Once per tick: transport moves a cell by well under a cell per tick. */
+	updateDetached() {
+		const { N, W, solid, fill, wet, detached } = this;
+		for (let y = N; y >= 1; y--)
+			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				const below = i + W;
+				detached[i] = y < N && wet[i] && !solid[below] && (fill[below] <= FILL_EPS || detached[below]) ? 1 : 0;
+			}
 	}
 
 	/** Wet-body labels, volumes and air anchoring from the current fill. Runs only on a crossing or an edit. */
@@ -150,13 +173,14 @@ class FractionalSurface {
 	 *  A flux carries the donor's covered share of the raw projected face velocity: the momentum
 	 *  field is openness-scaled in project(), but volume crosses a face in proportion to the
 	 *  donor cell's coverage of it, which is also what lets a front enter a dry cell at full speed.
-	 *  Downward, a thin donor's coverage is boosted toward the face's openness: outside the
+	 *  Downward, a supported donor's coverage is boosted toward the face's openness: outside the
 	 *  pressure domain its faces carry almost no velocity (openness scaling keeps gravity from
 	 *  accumulating there), so plain donor weighting leaves a film hanging over a falling
 	 *  surface for tens of seconds. The boost factor is bounded (at most 4x, at fill 0), so it
-	 *  cannot amplify without limit as the film thins the way a coverage floor would. */
+	 *  cannot amplify without limit as the film thins the way a coverage floor would. A detached
+	 *  cell has a real fall velocity and needs no boost: plain coverage keeps it at `fallSpeed`. */
 	transport(u, v, dt) {
-		const { N, W, solid, fill, fluxX, fluxY, outTot, inTot, scaleOut, scaleIn, wet } = this;
+		const { N, W, solid, fill, fluxX, fluxY, outTot, inTot, scaleOut, scaleIn, wet, detached } = this;
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const right = i + 1;
@@ -169,7 +193,8 @@ class FractionalSurface {
 				if (y === N || solid[i] || solid[down]) fluxY[i] = 0;
 				else {
 					const a = v[i];
-					fluxY[i] = a >= 0 ? a * dt * Math.min(1, fill[i] * (4 - 3 * fill[i])) : a * dt * fill[down];
+					const cover = detached[i] ? fill[i] : Math.min(1, fill[i] * (4 - 3 * fill[i]));
+					fluxY[i] = a >= 0 ? a * dt * cover : a * dt * fill[down];
 				}
 			}
 		for (let round = 0; round < 2; round++) {

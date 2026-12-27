@@ -718,6 +718,28 @@ describe("fractional fill surface (0.6.1)", () => {
 		assert.ok(Math.abs(colSum(g, 5) - 10) < 0.16, `column holds its 10 cells: ${colSum(g, 5)}`);
 		assert.ok(g.fillSurface.fill[index(g, 5, 6)] > 0.75, "row below the level is mostly full");
 		assert.ok(g.fillSurface.fill[index(g, 5, 5)] < 0.5, "row above the level is at most residue");
+		// A supported surface film is the body's pressure boundary: no cell may be treated as free-falling,
+		// or the unscaled velocity pumps the surface (findings: free surface).
+		assert.equal(total(g, g.fillSurface.detached), 0, "still surface is supported, not in flight");
+		assert.ok(finite(g));
+	});
+
+	it("falls a detached drop to the surface instead of leaving it hanging in the air", () => {
+		const g = fillWorld(32, { gForce: 2 });
+		g.setLevel(index(g, 0, 0), 20);
+		const drop = index(g, 16, 4), volume = fillSum(g).sum + 1;
+		g.fillSurface.fill[drop] = 1;
+		g.fillSurface.labelsDirty = true;
+		let merged = -1;
+		for (let k = 1; k <= 600 && merged < 0; k++) {
+			g.step();
+			merged = 1;
+			for (let y = 4; y <= 17; y++) if (g.fillSurface.wet[index(g, 16, y)]) merged = -1;
+		}
+		// 17 rows of air. Before the fall speed existed the drop crawled at ~1.7 cells/s and needed
+		// 587 ticks; at FALL_SPEED it takes 299.
+		assert.ok(merged > 0 && merged < 400, `drop reached the surface after ${merged} ticks`);
+		assert.ok(Math.abs(fillSum(g).sum - volume) < 1e-3, `volume ${fillSum(g).sum} vs ${volume}`);
 		assert.ok(finite(g));
 	});
 

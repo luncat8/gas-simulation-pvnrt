@@ -224,6 +224,7 @@ class Water {
 		this.markSolid();
 		if (this.par.surface === "fill") {
 			if (this.fillSurface.labelsDirty) this.fillSurface.refreshLabels();
+			this.fillSurface.updateDetached();
 			this.fillSurface.capture();
 		}
 		this.closeFaces(this.u, 1);
@@ -739,11 +740,15 @@ class Water {
 					const openU = domain[i] && domain[right] ? Math.min(fillArr[i], fillArr[right]) : domain[i] ? fillArr[i] : domain[right] ? fillArr[right] : wet[i] && wet[right] ? Math.min(fillArr[i], fillArr[right]) : 0;
 					const openV = domain[i] && domain[down] ? Math.min(fillArr[i], fillArr[down]) : domain[i] ? fillArr[i] : domain[down] ? fillArr[down] : 0;
 					const rawU = x === N || solid[i] || solid[right] ? 0 : u[i] - (pressure[right] - pressure[i]);
-					const rawV = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);
+					let rawV = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);
+					// A detached cell keeps the velocity gravity gave it: the projection cannot see it, so
+					// scaling it by openness would cancel the fall every substep. Capped at fillSurface.fallSpeed.
+					const free = fillSurface.detached[i] === 1;
+					if (free) rawV = Math.max(-fillSurface.fallSpeed, Math.min(fillSurface.fallSpeed, rawV));
 					fillSurface.rawU[i] = rawU;
 					fillSurface.rawV[i] = rawV;
 					u1[i] = rawU * openU;
-					v1[i] = rawV * (openV || (wet[i] && wet[down] ? fillArr[i] : 0));
+					v1[i] = free ? rawV : rawV * (openV || (wet[i] && wet[down] ? fillArr[i] : 0));
 				} else {
 					u1[i] = x === N || solid[i] || solid[right] || (surf && (!wet[i] || !wet[right])) ? 0 : u[i] - (pressure[right] - pressure[i]);
 					v1[i] = y === N || solid[i] || solid[down] || (surf && (!wet[i] || !wet[down])) ? 0 : v[i] - (pressure[down] - pressure[i]);
