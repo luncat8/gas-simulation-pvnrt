@@ -688,7 +688,9 @@ class Water {
 				const right = i + 1, down = i + W;
 				if (fillMode) {
 					const fillArr = fillSurface.fill;
-					const openU = domain[i] && domain[right] ? Math.min(fillArr[i], fillArr[right]) : domain[i] ? fillArr[i] : domain[right] ? fillArr[right] : 0;
+					// Thin-to-thin faces scale by min(fill) instead of closing: a closed face patchworks the
+					// surface film's velocity (and its temperature advection) against the bulk-touching faces.
+					const openU = domain[i] && domain[right] ? Math.min(fillArr[i], fillArr[right]) : domain[i] ? fillArr[i] : domain[right] ? fillArr[right] : wet[i] && wet[right] ? Math.min(fillArr[i], fillArr[right]) : 0;
 					const openV = domain[i] && domain[down] ? Math.min(fillArr[i], fillArr[down]) : domain[i] ? fillArr[i] : domain[down] ? fillArr[down] : 0;
 					const rawU = x === N || solid[i] || solid[right] ? 0 : u[i] - (pressure[right] - pressure[i]);
 					const rawV = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);

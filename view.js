@@ -163,7 +163,17 @@ function paintSpeed(g, hi, px, seen) {
 				px[o++] = AIR_COLOR;
 				continue;
 			}
-			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = Math.sqrt(a * a + b * b), t = k * s;
+			let a = u[i] + u[i - 1], b = v[i] + v[i - W];
+			if (fillArr && fillArr[i] <= 0.5) {
+				// Thin surface cell: its own horizontal faces are openness-scaled toward zero, so its
+				// stored velocity points only vertically and flips with heave; the layer rides on
+				// the bulk surface below, so paint that velocity instead.
+				for (let j = i + W, yy = y + 1; yy <= N; j += W, yy++) {
+					if (solid[j]) break;
+					if (fillArr[j] > 0.5) { a = u[j] + u[j - 1]; b = v[j] + v[j - W]; break; }
+				}
+			}
+			const s = Math.sqrt(a * a + b * b), t = k * s;
 			const color = lut[t < top ? t | 0 : top];
 			px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
 			if (g.liquid || n[i] > OCCUPIED) {
@@ -190,7 +200,14 @@ function paintDirection(g, hi, px) {
 				px[o++] = AIR_COLOR;
 				continue;
 			}
-			const a = u[i] + u[i - 1], b = v[i] + v[i - W], s = k * Math.sqrt(a * a + b * b);
+			let a = u[i] + u[i - 1], b = v[i] + v[i - W];
+			if (fillArr && fillArr[i] <= 0.5) { // thin cells paint the bulk velocity below (paintSpeed)
+				for (let j = i + W, yy = y + 1; yy <= N; j += W, yy++) {
+					if (solid[j]) break;
+					if (fillArr[j] > 0.5) { a = u[j] + u[j - 1]; b = v[j] + v[j - W]; break; }
+				}
+			}
+			const s = k * Math.sqrt(a * a + b * b);
 			const hue = Math.round(Math.atan2(-b, a) * turn) & (HUES - 1);
 			const color = lut[(s < top ? s | 0 : top) * HUES + hue];
 		px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;

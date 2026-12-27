@@ -716,6 +716,25 @@ describe("fractional fill surface (0.6.1)", () => {
 		assert.notEqual(pixels[7 * 16 + 3], pixels[8 * 16 + 3], "half-full row blends toward air");
 	});
 
+	it("paints a thin surface cell with the bulk velocity beneath, not its own faces", () => {
+		const g = fillWorld();
+		g.setLevel(index(g, 0, 0), 6);
+		run(g, 60);
+		const i = index(g, 5, 5), thin = g.fillSurface.fill[i];
+		assert.ok(thin > 1e-3 && thin <= 0.5, `surface residue row is thin: ${thin}`);
+		const seen = { min: 0, max: 0 };
+		const wildSpeed = new Uint32Array(16 * 16), calmSpeed = new Uint32Array(16 * 16);
+		const wildDir = new Uint32Array(16 * 16), calmDir = new Uint32Array(16 * 16);
+		g.u[i - 1] = g.u[i] = g.v[i - g.W] = 50;
+		paintField("speed", g, { lo: 0, hi: 1 }, wildSpeed, seen);
+		paintField("direction", g, { lo: 0, hi: 1 }, wildDir, seen);
+		g.u[i - 1] = g.u[i] = g.v[i - g.W] = 0;
+		paintField("speed", g, { lo: 0, hi: 1 }, calmSpeed, seen);
+		paintField("direction", g, { lo: 0, hi: 1 }, calmDir, seen);
+		assert.equal(wildSpeed[5 * 16 + 5], calmSpeed[5 * 16 + 5], "speed paint ignores the thin cell's own faces");
+		assert.equal(wildDir[5 * 16 + 5], calmDir[5 * 16 + 5], "direction paint ignores the thin cell's own faces");
+	});
+
 	it("solves a sealed fully wet body without gaining volume", () => {
 		const g = fillWorld();
 		run(g, 600);
