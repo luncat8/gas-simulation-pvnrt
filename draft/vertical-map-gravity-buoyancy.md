@@ -13,8 +13,15 @@ in test scene make separator from bottom to half height so soon after start wate
 
 i think we need write it to be able solve all tasks so solver use proper dynamic water level.
 
+### points of interest, modes, scenes
 
-## open questions
+- communicated vessels, U-tank
+- free-water surface, overflow
+- fast upwelling current cause water hill of water surface
+
+i want fast solver separate or modular, as it works good now. modes that has big performance impact should be separate
+
+## questions
 
 - can it be solved fast in case of maze map with possible water be on the different wall surfaces. 
 - can communicating vessels work to equalize surface according pressure. is this fast enough.
