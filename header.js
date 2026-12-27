@@ -1,4 +1,4 @@
-// owns: solver switch, grid size, momentum and gravity
+// owns: solver switch, grid size, momentum and gravity, including surface-profile gravity locking
 // edit for: settings of the solver in the top bar
 
 const GRIDS = [64, 128, 256];
@@ -60,8 +60,13 @@ function setupHeader() {
 		for (const { m, btn } of modeBtns) btn.setAttribute("aria-pressed", String(run.mode === m));
 		momentumCheck.checked = run.gas.par.momentum;
 		if (momentumRow) momentumRow.title = MOMENTUM_TITLE[run.mode] ?? "";
+		const surface = run.mode === "liquid" && run.gas.profile !== "full";
 		gravityCheck.checked = Boolean(run.gas.par.gravity);
-		if (gravityRow) gravityRow.title = GRAVITY_TITLE[run.mode] ?? "";
+		gravityCheck.disabled = surface;
+		if (gravityRow) {
+			gravityRow.classList.toggle("is-disabled", surface);
+			gravityRow.title = surface ? "Free-surface scenes keep gravity on" : GRAVITY_TITLE[run.mode] ?? "";
+		}
 		if (skyRow) skyRow.hidden = Boolean(run.gas.liquid);
 		const gForce = run.gas.par.gForce ?? run.defaults.gForce;
 		const buoyancy = run.gas.par.buoyancy ?? run.defaults.buoyancy;

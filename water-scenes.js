@@ -1,5 +1,5 @@
-// owns: liquid default settings and the noise/flat/maze scenes for the water solver
-// edit for: liquid scene parameters, maps and route fixtures
+// owns: liquid default settings, scene profiles and all scenes for the water solver
+// edit for: liquid scene parameters, profiles, maps and route fixtures
 
 const WATER_DEFAULTS = {
 	momentum: true,
@@ -21,6 +21,7 @@ const WATER_DEFAULTS = {
 const WATER_SCENES = {
 	noise: {
 		label: "Noise maps",
+		profile: "full",
 		build(g) {
 			const scale = 64 / g.N;
 			noise(g.fric, g.N, 35, FRICTION_NOISE.amp, FRICTION_NOISE.bias);
@@ -35,6 +36,7 @@ const WATER_SCENES = {
 	},
 	flat: {
 		label: "Flat",
+		profile: "full",
 		build(g) {
 			const scale = 64 / g.N;
 			block(g, 0.3, 0.5, 2, SOURCE);
@@ -44,6 +46,7 @@ const WATER_SCENES = {
 	},
 	vertical: {
 		label: "Vertical",
+		profile: "full",
 		// The same cell as the gas scene. Liquid needs the gas scene's ground exchange rate for
 		// the thermal boundary layers to drive a visible Boussinesq circulation.
 		build(g) {
@@ -53,6 +56,7 @@ const WATER_SCENES = {
 	},
 	maze: {
 		label: "Maze",
+		profile: "full",
 		build(g) {
 			const scale = 64 / g.N;
 			const { way, lane } = maze(g, 6);
@@ -68,6 +72,7 @@ const WATER_SCENES = {
 	},
 	utube: {
 		label: "U-tube",
+		profile: "fill",
 		// The divider stands to row 54; the channel under it is closed by a friction wall, which can be painted down.
 		build(g) {
 			const { N, W, type, fric } = g, s = N / 64;
@@ -76,11 +81,24 @@ const WATER_SCENES = {
 			for (let y = 54 * s; y < 63 * s; y++) fric.fill(MAZE_WALL, (y + 1) * W + 32 * s + 1, (y + 1) * W + 33 * s + 1);
 			const left = (40 * s + 1) * W + 16 * s + 1, right = (40 * s + 1) * W + 48 * s + 1;
 			// Left filled to two thirds of the chamber height, right empty: the barrier opening shows the levels meet.
-			return { par: { surface: "fill", gravity: true, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
+			return { par: { surface: "fill", gravity: true, gForce: 2, depletion: 0 }, pin: [0.25, 0.6], levels: [[left, 22 * s], [right, N]] };
+		},
+	},
+	upwelling: {
+		label: "Upwelling",
+		profile: "fill",
+		// A hot submerged source in a part-filled tank: the fill surface can show the rising plume and its hill.
+		build(g) {
+			const { N } = g;
+			room(g, 0, 0, 63, 63);
+			block(g, 0.5, 0.85, 4, SOURCE);
+			const seed = (Math.round(0.75 * N) + 1) * g.W + Math.round(0.25 * N) + 1;
+			return { par: { surface: "fill", gravity: true, gForce: 2, depletion: 0, srcT: 500, soak: 0 }, pin: [0.5, 0.4], levels: [[seed, Math.round(0.55 * N)]] };
 		},
 	},
 	tank: {
 		label: "Tank",
+		profile: "level",
 		// Divider from bottom to half height (row 32): source in left chamber, sink in right chamber.
 		// Left starts just below the divider top so water overflows into the right chamber soon after start.
 		// The source is hot (500) so the overflow carries visible heat into the sink chamber.
@@ -103,18 +121,21 @@ const WATER_SCENES = {
 	},
 };
 
-function loadWaterScene(g, id) {
+function loadWaterScene(g, id, scenes = WATER_SCENES, userPar) {
+	const scene = scenes[id];
+	// Surface is scene-local; all other explicit settings precede this scene's presets.
+	const explicit = sceneUserParameters(g, WATER_DEFAULTS, userPar, ["surface"]);
+	g.par = { ...WATER_DEFAULTS, ...explicit };
+	const initialProfile = scene.profile || "full";
+	g.setSurfaceMode(initialProfile === "full" ? false : initialProfile);
 	g.reset();
-	// A choice of solver: keep every parameter this mode defines, so switching Gas | Liquid only
-	// swaps the solver instead of resetting shared settings.
-	const prev = g.par;
-	g.par = { ...WATER_DEFAULTS };
-	for (const k in prev) if (k in WATER_DEFAULTS) g.par[k] = prev[k];
-	g.par.surface = WATER_DEFAULTS.surface;
-	const setup = WATER_SCENES[id].build(g);
+	const setup = scene.build(g);
 	Object.assign(g.par, setup.par);
+	const profile = scene.profile || g.par.surface || false;
+	g.setSurfaceMode(profile === "full" ? false : profile);
 	g.markSolid();
 	for (const [cell, row] of setup.levels ?? []) g.setLevel(cell, row);
 	g.measureGround();
+	rememberSceneParameters(g, explicit, WATER_DEFAULTS, ["surface"]);
 	return setup;
 }

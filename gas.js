@@ -106,7 +106,7 @@ class Gas {
 		this.T.fill(T);
 		this.U.fill(P / R);
 		this.p.fill(P);
-		for (const a of [this.u, this.v, this.u1, this.v1, this.drained, this.drainedU]) a.fill(0);
+		for (const a of [this.u, this.v, this.u1, this.v1, this.drained, this.drainedU, this.out, this.fx, this.fy, this.gx, this.gy]) a.fill(0);
 		for (let i = 0; i < this.ground.length; i++) if (!this.held[i]) this.ground[i] = T;
 		this.phase = 0.25; // around noon the heat in ground and air is at its mean for the day
 		this.markSolid();
@@ -115,6 +115,7 @@ class Gas {
 		this.pDev = 0;
 		this.tMin = this.tMax = this.tMean = this.hottest = T;
 		this.sMax = this.massIn = this.massOut = this.time = 0;
+		this.sub = this.dt = 0;
 		this.mass = this.mass0 = this.n[0] * this.N * this.N;
 	}
 

@@ -19,6 +19,7 @@ class Run {
 	seed = 100;
 	scene = null;
 	setup = null; // what the scene returned
+	userPar = {}; // explicit settings, separate from scene presets
 	actors = null; // what is built and moves in the gas: load(setup), restart(), step(dt)
 	marks = null;
 	listeners = { load: new Set(), change: new Set(), hud: new Set(), mode: new Set() };
@@ -47,17 +48,17 @@ class Run {
 		this.load(m.first, 64);
 	}
 
-	/** Switch solver. The whole parameter set carries over, so only the solver changes; a scene the new mode lacks falls back to its first. */
+	/** Switch solver. Explicit user settings carry over; the target scene reapplies its own presets. */
 	setMode(mode) {
 		if (mode === this.mode || !this.modes[mode]) return;
-		const N = this.gas.N, par = this.gas.par;
+		const N = this.gas.N;
 		this.mode = mode;
 		const m = this.modes[mode];
 		this.Solver = m.Solver;
 		this.scenes = m.scenes;
 		this.defaults = m.defaults;
 		this.loadScene = m.load;
-		this.gas = new m.Solver(N, par);
+		this.gas = new m.Solver(N, { ...m.defaults });
 		this.load(m.scenes[this.scene] ? this.scene : m.first, N);
 		this.emit("mode");
 	}
@@ -73,9 +74,11 @@ class Run {
 
 	/** (Re)build a scene. The pinned cell stays unless the scene changes. */
 	load(scene, N) {
-		if (this.gas.N !== N) this.gas = new this.Solver(N, this.gas.par);
+		const profile = this.mode === "liquid" ? this.scenes[scene].profile || "full" : null;
+		const profileChanged = profile !== null && this.gas.profile !== profile;
+		if (this.gas.N !== N || profileChanged) this.gas = new this.Solver(N, { ...this.defaults });
 		this.pinning = false;
-		const setup = (this.setup = this.loadScene(this.gas, scene));
+		const setup = (this.setup = this.loadScene(this.gas, scene, this.scenes, this.userPar));
 		if (this.actors) this.actors.load(setup);
 		this.gas.markSolid();
 		if (this.scene !== scene) this.pin = setup.pin ? { x: setup.pin[0], y: setup.pin[1] } : null;
@@ -114,6 +117,7 @@ class Run {
 
 	set(patch) {
 		Object.assign(this.gas.par, patch);
+		Object.assign(this.userPar, patch);
 		const solidChanged = "fricOn" in patch || "fricRate" in patch;
 		if (solidChanged) this.gas.markSolid();
 		if (this.gas.liquid && ("depletion" in patch || "sinkSource" in patch || solidChanged)) this.gas.prepareDepletion();

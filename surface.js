@@ -74,6 +74,10 @@ class FreeSurface {
 		this.componentMode = false;
 		this.exactVols = f(); // scratch: one-shot exact volumes for a tick's source/sink pass
 		this.entryBody = new Int32Array(W * W); // snapshot of body labels at an exact-volume entry
+		this.addedByBody = new Float64Array(W * W + 2);
+		this.takenByBody = new Float64Array(W * W + 2);
+		this.seen = new Uint8Array(W * W + 2);
+		this.drySeeds = new Int32Array(W * W);
 	}
 
 	/** Shares under the current (wet, body, level) triple. This is what volume transfers read. */
@@ -751,13 +755,13 @@ class FreeSurface {
 		for (let y = 0; y < N; y++)
 			for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) if (wet[i]) drain[body[i]] += deplete[i];
 
-		const addedByBody = new Float64Array(bodies + 1);
-		const takenByBody = new Float64Array(bodies + 1);
-		let newWet = false;
-		const drySeeds = [];
+		const { addedByBody, takenByBody, seen, drySeeds } = this;
+		addedByBody.fill(0, 0, bodies + 1);
+		takenByBody.fill(0, 0, bodies + 1);
+		let newWet = false, dryCount = 0;
 
 		if (srcGroup && srcSize) {
-			const seen = new Uint8Array(srcSize.length);
+			seen.fill(0, 0, srcSize.length);
 			for (let y = 0; y < N; y++)
 				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
 					const g = srcGroup[i];
@@ -767,14 +771,14 @@ class FreeSurface {
 					if (b) {
 						addedByBody[b] += rate * TICK;
 					} else {
-						drySeeds.push(i);
+						drySeeds[dryCount++] = i;
 						newWet = true;
 					}
 				}
 		}
 
 		if (sinkGroup && sinkSize) {
-			const seen = new Uint8Array(sinkSize.length);
+			seen.fill(0, 0, sinkSize.length);
 			for (let y = 0; y < N; y++)
 				for (let i = (y + 1) * W + 1, e = i + N; i < e; i++) {
 					const g = sinkGroup[i];
@@ -798,8 +802,8 @@ class FreeSurface {
 			if (added || taken) changed = true;
 		}
 		if (newWet) {
-			for (const cell of drySeeds) {
-				const amount = Math.min(1, rate * TICK);
+			for (let k = 0; k < dryCount; k++) {
+				const cell = drySeeds[k], amount = Math.min(1, rate * TICK);
 				this.inflow += amount;
 				wet[cell] = 1;
 				this.prevFrac[cell] = amount;

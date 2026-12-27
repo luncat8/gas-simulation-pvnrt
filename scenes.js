@@ -95,15 +95,14 @@ const SCENES = {
 	},
 };
 
-function loadScene(g, id, scenes = SCENES) {
+function loadScene(g, id, scenes = SCENES, userPar) {
+	// Defaults, then explicit user settings, then this scene's own presets.
+	const explicit = sceneUserParameters(g, DEFAULTS, userPar);
 	g.reset();
-	// A choice of solver, so scenes can be compared in it: keep every parameter this mode defines,
-	// so switching Gas | Liquid only swaps the solver instead of resetting shared settings.
-	const prev = g.par;
-	g.par = { ...DEFAULTS };
-	for (const k in prev) if (k in DEFAULTS) g.par[k] = prev[k];
+	g.par = { ...DEFAULTS, ...explicit };
 	const setup = scenes[id].build(g);
 	Object.assign(g.par, setup.par);
 	g.measureGround();
+	rememberSceneParameters(g, explicit, DEFAULTS);
 	return setup;
 }

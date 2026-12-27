@@ -56,20 +56,20 @@ getObj().data().action()
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
 	constants.js — owns the constants shared by both solvers (cell types, TICK, T0, T_MIN, WALL, drag, boost). edit for shared constants.
-	scene-maps.js — owns seeded noise, map helpers, the room and vertical-cell builders and the maze generator shared by both scene builders. edit for noise params, map helpers, vertical strips, maze.
+	scene-maps.js — owns seeded noise, map helpers, scene-parameter state, the room and vertical-cell builders and the maze generator shared by both scene builders. edit for noise params, map helpers, explicit scene settings, vertical strips, maze.
 	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
-	water.js — owns the incompressible staggered-grid solver, balanced source/depletion terms, brushes and ground exchange. edit for passes and water constants.
+	water.js — owns the incompressible staggered-grid solver, liquid `full | level | fill` profile selection and active surface allocation, balanced source/depletion terms, brushes and ground exchange. edit for passes, profile wiring and water constants.
 	surface.js — owns the free water surface in "level" mode: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
 	water-fill.js — owns the free water surface in "fill" mode: per-cell fill transported by face velocities, wet-body labels, explicit source/sink/drain fill terms. edit for fill transport, eps, Dirichlet air boundary.
 	scenes.js — owns gas defaults and the noise/flat/vertical/maze/house scenes. edit for gas scene parameters.
-	water-scenes.js — owns liquid defaults and the noise/flat/vertical/maze scenes. edit for liquid scene parameters and route fixtures.
+	water-scenes.js — owns liquid defaults and all liquid scenes, including each scene's `full | level | fill` profile. edit for liquid scene parameters, profiles and route fixtures.
 	run.js — owns the running simulation of a page and its solver modes (the gas|liquid switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.
-	playback.js — owns scene buttons (rebuilt on a solver switch), pause, step, restart, speed, tracers. header.js: solver switch, grid and momentum of index.html.
+	playback.js — owns scene buttons (rebuilt on a solver switch), pause, step, restart, speed, tracers. header.js: solver switch, grid, momentum and gravity; Gravity is disabled for non-full liquid profiles.
 	panels.js — owns the views: markup, picker, legend, tools per field. pointer.js: strokes; a `builder` takes them over on build.html.
 	build.js — owns boot of build.html. build.css: its layout; everything else is in style.css.
 	house.js — owns what the player built: placing rules, doors, transfer into `type` and devices, power in use. The only writer of SOLID on build.html.
 	creatures.js — owns walking. house-scenes.js: starting house as data. house-view.js: symbols. palette.js: tools, settings, clicks and drags.
-	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; its own house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs.
+	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; its own house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs; utube.js: U-tube equalisation and 10-second level-difference diagnostic.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
 - moves are pure moves: contiguous ranges, snap to enclosing declarations, no behavior change.
@@ -152,10 +152,10 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
 the root runs a `gas | liquid` switch; `experiments/logs/root.log` and `experiments/logs/water.log` are the two solver baselines. Run `node experiments/bench.js root water` to renew them; compare hashes with them, times only on one machine.
-`par.surface` is `false | "level" | "fill"` (plans 0.6.5/0.6.1): `"level"` is the fast common-level surface (`tank`), `"fill"` the fractional surface (`utube` — delayed equalisation ~37 s at 64, overshoot <1 cell at default drag; tick `utube_256` 20.8 ms vs `flat_256` 23.1 ms same-machine at renewal). Off and `"level"` numerics are bit-identical to the pre-fill base; only `utube_*` log keys moved deliberately (the log also caught up surface-scene keys that predated 0.6.4).
+Liquid scenes have an authoritative `profile`: `full` (noise/flat/vertical/maze), `level` (`tank`) or `fill` (`utube`/`upwelling`). `par.surface` remains the numerical value `false | "level" | "fill"`; `Water.setSurfaceMode` allocates only the active representation. The full profile still uses the level adapter as a compatibility state until its numerical passes are extracted; do not claim a fully independent fast solver yet.
+`Run.load` reconstructs the liquid solver on grid or profile changes. Surface scenes require `gravity: true` and the header disables Gravity for them; `utube` uses `gForce: 2`, and `upwelling` is the dedicated hill scene. Full scenes carry explicit gravity like momentum, while scene presets remain local to their scene. Scene/reset loads must clear active-surface and solver scratch state; the pre-scene `volume0`/`mass0 = 4096` baseline at 64² is intentional.
 `gas.js` and `water.js` share `constants.js` and `scene-maps.js` so both load in one page; `run.gas.liquid` selects the water path through the shared GUI. The header switch calls `run.setMode`, which rebuilds the solver and reloads the scene.
 `prototype/c56om` is historical, not a dependency; keep it untouched unless explicitly asked.
-`par.gravity` (header checkbox) is the body force of both solvers; the `vertical` scenes preset it on, every other scene inherits the user's choice like `momentum`.
 
 if something is not clear or you have better idea than draft - ask user with few variants, do not guess what user mean.
 

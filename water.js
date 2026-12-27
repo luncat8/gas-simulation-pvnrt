@@ -1,5 +1,5 @@
-// owns: incompressible water solver on a staggered grid, brushes and ground exchange
-// edit for: solver passes, numerical constants and water boundary behavior
+// owns: incompressible water solver, liquid profiles and active surface allocation, brushes and ground exchange
+// edit for: solver passes, profile wiring, numerical constants and water boundary behavior
 
 // Full-domain 2D liquid. Density is one; p is a signed projection potential, not PV = nRT.
 // Cell i has T and p; u[i] is the right face and v[i] the bottom face, in cells/s.
@@ -22,6 +22,7 @@ class Water {
 	static CFL = 0.45;
 	static ANTIALIAS = 0.125; // deadbeat damping of the 2D checker mode, without reversing its sign
 	liquid = true;
+	profile = "full";
 	pMin = 0;
 	pMax = 0;
 	pMean = 0;
@@ -109,18 +110,56 @@ class Water {
 		this.bodyIn = new Float32Array(this.W * this.W);
 		this.bodyOut = new Float32Array(this.W * this.W);
 		this.stack = new Int32Array(this.W * this.W);
-		// Free surfaces: levelSurface (one level per body) and fillSurface (volume fractions).
-		// labelObjects points `surfaces` and `wet` at the active one; off means the level surface full.
-		this.surfaces = new FreeSurface(N, this.W, this.fluid, this.solid, () => this.T);
-		this.levelSurface = this.surfaces;
-		this.fillSurface = new FractionalSurface(N, this.W, this.fluid, this.solid);
-		this.wet = this.surfaces.wet;
+		this.levelSurface = null;
+		this.fillSurface = null;
+		this.surfaces = null;
+		this.setSurfaceMode(par.surface || false);
 		this.reset();
+	}
+
+	/** Select the surface representation before any labels or scene levels are built. */
+	setSurfaceMode(mode) {
+		const surface = mode === "full" ? false : mode || false;
+		this.profile = surface === "fill" ? "fill" : surface ? "level" : "full";
+		if (surface === "fill") {
+			if (!this.fillSurface) this.fillSurface = new FractionalSurface(this.N, this.W, this.fluid, this.solid);
+			this.levelSurface = null;
+			this.surfaces = this.fillSurface;
+		} else {
+			if (!this.levelSurface) this.levelSurface = new FreeSurface(this.N, this.W, this.fluid, this.solid, () => this.T);
+			this.fillSurface = null;
+			this.surfaces = this.levelSurface;
+		}
+		this.par.surface = surface;
+		this.wet = this.surfaces.wet;
+		this.labelSurface = null;
+		this.bodyDirty = true;
+	}
+
+	/** Start a reset with fresh surface bookkeeping, so no previous scene's labels or heat hand-over leaks in. */
+	resetSurface() {
+		const surface = this.par.surface === "full" ? false : this.par.surface || false;
+		this.profile = surface === "fill" ? "fill" : surface ? "level" : "full";
+		this.par.surface = surface;
+		const fill = surface === "fill";
+		if (fill) {
+			this.fillSurface = new FractionalSurface(this.N, this.W, this.fluid, this.solid);
+			this.levelSurface = null;
+			this.surfaces = this.fillSurface;
+		} else {
+			this.levelSurface = new FreeSurface(this.N, this.W, this.fluid, this.solid, () => this.T);
+			this.fillSurface = null;
+			this.surfaces = this.levelSurface;
+		}
+		this.wet = this.surfaces.wet;
+		this.labelSurface = null;
+		this.bodyDirty = true;
 	}
 
 	/** Empty full box at uniform temperature and rest. */
 	reset() {
 		for (const a of [this.fric, this.type, this.roof, this.held]) a.fill(0);
+		this.resetSurface();
 		this.settle(T0);
 	}
 
@@ -130,7 +169,13 @@ class Water {
 		this.T.fill(T);
 		this.T1.fill(T);
 		this.buoyT.fill(T);
-		for (const a of [this.p, this.p1, this.u, this.v, this.u1, this.v1, this.fx, this.fy, this.rhs, this.deplete, this.q, this.qs, this.drained, this.drainedT]) a.fill(0);
+		for (const a of [
+			this.p, this.p1, this.u, this.v, this.u1, this.v1, this.fx, this.fy, this.rhs,
+			this.deplete, this.q, this.qs, this.drained, this.drainedT, this.buoyB,
+			this.transportDiv, this.transportCount, this.transportHasQ, this.bodySinkHeat,
+			this.bodySrcHeat, this.transportShare, this.srcGroup, this.sinkGroup, this.srcSize,
+			this.sinkSize, this.srcSeen, this.sinkSeen, this.bodyIn, this.bodyOut, this.stack,
+		]) a.fill(0);
 		for (let i = 0; i < this.ground.length; i++) if (!this.held[i]) this.ground[i] = T;
 		this.markSolid();
 		this.measureGround();
@@ -439,6 +484,7 @@ class Water {
 	labelGroups(kind, group, size, bodies) {
 		const { N, W, type, solid, fluid, stack } = this;
 		group.fill(0);
+		size.fill(0);
 		let groups = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {

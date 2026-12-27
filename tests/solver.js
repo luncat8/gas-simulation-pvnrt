@@ -490,3 +490,26 @@ describe("heat transfer", () => {
 		assert.ok(Math.abs(values[0] - values[1]) < 1e-5);
 	});
 });
+
+describe("deterministic scene reloads", () => {
+	it("clears stepped and edited gas scratch state", () => {
+		const arrays = ["n", "U", "T", "p", "u", "v", "u1", "v1", "out", "fx", "fy", "gx", "gy", "fric", "ground", "held", "roof", "type", "solid", "drained", "drainedU"];
+		const scalars = ["mass", "mass0", "time", "phase", "sub", "dt", "hottest", "pMin", "pMax", "pMean", "pDev", "tMin", "tMax", "tMean", "sMax"];
+		for (const from of Object.keys(SCENES)) for (const to of Object.keys(SCENES)) {
+			const fresh = new Gas(64, { ...DEFAULTS });
+			loadScene(fresh, to, undefined, {});
+			const g = new Gas(64, { ...DEFAULTS });
+			loadScene(g, from, undefined, {});
+			for (let k = 0; k < 4; k++) g.step();
+			g.type[10 * g.W + 10] = SOLID;
+			g.fric[20 * g.W + 20] = 100;
+			g.ground[30 * g.W + 30] = 400;
+			g.held[30 * g.W + 30] = 1;
+			g.markSolid();
+			loadScene(g, to);
+			assert.deepEqual(g.par, fresh.par, `${from} -> ${to} parameters`);
+			for (const key of arrays) assert.deepEqual(g[key], fresh[key], `${from} -> ${to} ${key}`);
+			for (const key of scalars) assert.equal(g[key], fresh[key], `${from} -> ${to} ${key}`);
+		}
+	});
+});

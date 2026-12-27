@@ -120,6 +120,11 @@ table {
 	height: 1rem;
 }
 
+.check.is-disabled {
+	cursor: default;
+	opacity: 0.4;
+}
+
 .tracer-select {
 	height: 1.75rem;
 	cursor: pointer;

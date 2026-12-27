@@ -1,8 +1,37 @@
-// owns: seeded noise, shared map helpers and the maze generator used by scene builders
-// edit for: noise parameters, map helpers, the maze
+// owns: seeded noise, shared map and scene-parameter helpers, and the maze generator used by scene builders
+// edit for: noise parameters, map helpers, scene parameter state and the maze
 
 const FRICTION_NOISE = { amp: 5, bias: 2 }; // 1/s, so roughly a third of the map accelerates
 const GROUND_NOISE = { amp: 100, bias: T0 }; // K
+
+const SCENE_PARAMETER_STATES = new WeakMap();
+
+/** Explicit settings for a scene load, without carrying the previous scene's presets forward. */
+function sceneUserParameters(g, defaults, userPar, exclude = []) {
+	const previous = SCENE_PARAMETER_STATES.get(g);
+	let explicit;
+	if (userPar != null) explicit = { ...userPar };
+	else if (!previous) explicit = { ...g.par }; // constructor settings are explicit on the first load
+	else {
+		explicit = { ...previous.userPar };
+		// Direct loader callers may edit g.par between loads; retain those edits as user settings.
+		for (const key in defaults) {
+			if (exclude.includes(key)) continue;
+			if (!(key in g.par)) delete explicit[key];
+			else if (g.par[key] !== previous.effective[key]) explicit[key] = g.par[key];
+		}
+	}
+	const result = {};
+	for (const key in explicit) if (key in defaults && !exclude.includes(key)) result[key] = explicit[key];
+	return result;
+}
+
+/** Remember explicit settings separately from the effective parameters, including scene presets. */
+function rememberSceneParameters(g, explicit, defaults, exclude = []) {
+	const effective = {};
+	for (const key in defaults) if (!exclude.includes(key)) effective[key] = g.par[key];
+	SCENE_PARAMETER_STATES.set(g, { userPar: { ...explicit }, effective });
+}
 
 /** Seeded generator: same seed, same map. */
 function mulberry32(seed) {
