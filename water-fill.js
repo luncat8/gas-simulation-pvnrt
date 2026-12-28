@@ -243,7 +243,11 @@ class FractionalSurface {
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const w = !solid[i] && fill[i] > FILL_EPS ? 1 : 0;
 				if (w !== wet[i]) { wet[i] = w; this.labelsDirty = true; }
-				this.bulk[i] = !solid[i] && fill[i] > 0.5 ? 1 : 0;
+				const b = !solid[i] && fill[i] > 0.5 ? 1 : 0;
+				// Crossing into bulk can anchor a body that was born thin (a tap in a dry room): its
+				// labels were refreshed while it had no bulk cell, and stale anchored=0 makes the
+				// compatibility mean cancel the body's rhs outright — a lone tap then caps at fill 1.
+				if (b !== this.bulk[i]) { this.bulk[i] = b; this.labelsDirty = true; }
 			}
 	}
 
@@ -279,7 +283,8 @@ class FractionalSurface {
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const w = !solid[i] && fill[i] > FILL_EPS ? 1 : 0;
 				if (w !== wet[i]) { wet[i] = w; this.labelsDirty = true; }
-				this.bulk[i] = !solid[i] && fill[i] > 0.5 ? 1 : 0;
+				const b = !solid[i] && fill[i] > 0.5 ? 1 : 0;
+				if (b !== this.bulk[i]) { this.bulk[i] = b; this.labelsDirty = true; }
 			}
 	}
 }

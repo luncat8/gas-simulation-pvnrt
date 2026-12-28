@@ -25,6 +25,11 @@ const TARGETS = {
 		files: ["constants.js", "surface.js", "water-fill.js", "water-pressure.js", "water-view.js", "water.js", "scene-maps.js", "water-scenes.js", "particles.js", "view.js", "history.js", "perf.js", "routes.js"],
 		exports: "({ Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, AIR, AIR_COLOR, WALL_COLOR, GRAVITY, VERTICAL_FRICTION, VERTICAL_HEATER, VERTICAL_COOLER, BRUSH, WALL, MIN_FRICTION, MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, DEFAULTS: WATER_DEFAULTS, FRICTION_NOISE, GROUND_NOISE, MAZE_WALL, LANE_FRICTION, SCENES: WATER_SCENES, loadScene: loadWaterScene, mulberry32, noise, Particles, MODES, legend, Range: ColorRange, ColorRange, paintField, markers, History: RunHistory, RunHistory, Clock, PerfMeter, RouteMeter, Pressure, WaterView })",
 	},
+	waterhouse: {
+		dir: ".",
+		files: ["constants.js", "surface.js", "water-fill.js", "water-pressure.js", "water-view.js", "water.js", "scene-maps.js", "water-scenes.js", "water-house-scenes.js", "creatures.js", "water-house-state.js"],
+		exports: "({ Water, WATER_FITTINGS, TICK, SOURCE, SINK, SOLID, DEFAULTS: WATER_DEFAULTS, SCENES: WATER_HOUSE_SCENES, loadScene: loadWaterHouseScene, WaterHouseState, Creatures, trace })",
+	},
 };
 
 // In a child process: the built-in transpiler is WASM, and once it has run in a process, everything

@@ -84,6 +84,23 @@ function block(g, x, y, size, type) {
 	return Int32Array.from(cells);
 }
 
+/** Visit the cells between two cells, side by side, so that a line of walls has no gap at its corners. */
+function trace(x0, y0, x1, y1, visit) {
+	const w = Math.abs(x1 - x0), h = Math.abs(y1 - y0), sx = Math.sign(x1 - x0), sy = Math.sign(y1 - y0);
+	let x = x0, y = y0;
+	visit(x, y);
+	for (let i = 0, j = 0; i < w || j < h; ) {
+		if ((i + 0.5) * h < (j + 0.5) * w) {
+			x += sx;
+			i++;
+		} else {
+			y += sy;
+			j++;
+		}
+		visit(x, y);
+	}
+}
+
 /** Cells along a polyline given in cell units, about one cell apart. */
 function routeCells(g, points) {
 	const cells = [];

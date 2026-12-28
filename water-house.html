@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="UTF-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+		<title>Build a house in the water</title>
+		<link rel="stylesheet" href="style.css" />
+		<link rel="stylesheet" href="build.css" />
+	</head>
+	<body>
+		<main class="app">
+			<header class="header">
+				<h1>Build a house in the water</h1>
+				<div role="group" aria-label="Section" class="group" id="scene-group"></div>
+				<div role="group" aria-label="Grid" class="group" id="grid-group"></div>
+				<div role="group" aria-label="Playback" class="group">
+					<button type="button" class="btn" id="run-pause">Pause</button>
+					<button type="button" class="btn" id="run-step" disabled>Step</button>
+					<button type="button" class="btn" id="run-restart" title="The section is rebuilt as designed; what you built is not kept">Restart</button>
+				</div>
+				<div role="group" aria-label="Speed" class="group" id="speed-group"></div>
+			<span id="momentum-row" title="Off: skip velocity advection. The incompressible projection remains active">
+				<label class="check">
+					<input type="checkbox" id="opt-momentum" checked />
+					Momentum
+				</label>
+			</span>
+			<span id="gravity-row" title="Down. Free-surface scenes keep gravity on">
+				<label class="check">
+					<input type="checkbox" id="opt-gravity" />
+					Gravity
+				</label>
+			</span>
+			<span id="force-row" class="group">
+				<label class="slider" id="gforce-row" title="Downward acceleration in cells/s². Its uniform part becomes depth pressure; the temperature-dependent part drives convection">
+					<span>Body force</span>
+					<input type="range" id="opt-gforce" min="0" max="12" step="0.05" />
+					<span class="slider-text" id="opt-gforce-text"></span>
+				</label>
+				<label class="slider" id="buoyancy-row" title="Thermal buoyancy gain: how strongly temperature differences drive flow (hot rises, cold sinks)">
+					<span>Buoyancy</span>
+					<input type="range" id="opt-buoyancy" min="0" max="8" step="0.05" />
+					<span class="slider-text" id="opt-buoyancy-text"></span>
+				</label>
+				<span class="check-with-note" id="pressure-row" title="How the incompressible pressure field is solved: Jacobi 16 sweeps or a multigrid V-cycle. Multigrid converges further per tick and costs less on large grids.">
+					<label class="check">
+						Pressure solver
+						<select class="tracer-select" id="opt-pressure" aria-label="Pressure solver">
+							<option value="jacobi">Jacobi 16</option>
+							<option value="multigrid">Multigrid</option>
+						</select>
+					</label>
+				</span>
+			</span>
+				<span class="check-with-note">
+					<label class="check">
+						Flow tracers
+						<select class="tracer-select" id="opt-tracers" aria-label="Flow tracers">
+							<option value="active">Active canvas</option>
+							<option value="all">All canvases</option>
+							<option value="off">Disabled</option>
+						</select>
+					</label>
+					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
+				</span>
+			</header>
+
+			<div class="plot">
+				<section class="palette" aria-label="Building with water">
+					<div role="group" aria-label="Tool" class="tools" id="tool-group"></div>
+					<p class="muted text-xs" id="creature-count"></p>
+					<div class="card object-card">
+						<p class="muted" id="object-none">Click a door, tap or drain to see its settings.</p>
+						<div id="object" hidden>
+							<div class="card-head">
+								<h2 id="object-title"></h2>
+							</div>
+							<label class="check" id="object-opened" title="Keep the door open. Creatures open it for themselves anyway"><input type="checkbox" id="door-opened" />opened</label>
+						</div>
+					</div>
+					<div class="card" id="house-settings">
+						<div class="card-head">
+							<h2>Water</h2>
+						</div>
+					</div>
+				</section>
+				<div class="view-build" id="view-build"></div>
+				<div class="view-watch" id="view-watch"></div>
+			</div>
+
+			<footer class="status">
+				<p id="status-probe">Point at a view to read a cell.</p>
+				<p id="status-mass"></p>
+			</footer>
+		</main>
+
+		<script src="constants.js"></script>
+		<script src="surface.js"></script>
+		<script src="water-fill.js"></script>
+		<script src="water-pressure.js"></script>
+		<script src="water-view.js"></script>
+		<script src="water.js"></script>
+		<script src="scene-maps.js"></script>
+		<script src="water-scenes.js"></script>
+		<script src="water-house-scenes.js"></script>
+		<script src="creatures.js"></script>
+		<script src="house-view.js"></script>
+		<script src="particles.js"></script>
+		<script src="view.js"></script>
+		<script src="history.js"></script>
+		<script src="perf.js"></script>
+		<script src="run.js"></script>
+		<script src="pointer.js"></script>
+		<script src="canvas.js"></script>
+		<script src="loop.js"></script>
+		<script src="controls.js"></script>
+		<script src="panels.js"></script>
+		<script src="playback.js"></script>
+		<script src="header.js"></script>
+		<script src="status.js"></script>
+		<script src="water-house-state.js"></script>
+		<script src="water-house-palette.js"></script>
+		<script src="water-house.js"></script>
+	</body>
+</html>

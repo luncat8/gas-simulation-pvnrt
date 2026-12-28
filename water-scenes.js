@@ -132,9 +132,12 @@ const WATER_SCENES = {
 			const seed = (row, x) => (Math.round(row * s) + 1) * W + Math.round(x * s) + 1;
 			// Buoyancy rides the grid like the upwelling scene; gForce stays at the hill value (2) and the
 			// slower U-tube equalisation is accepted: this scene is a numerical test, not a tempo demo.
+			// The source rate rides the grid squared (the tank rule): the volume up to the crest grows as
+			// N² while a fixed rate adds a fixed volume per second, so at 128² the hill never crested
+			// (measured: no overflow in 1800 ticks at rate 8, overflow at tick 1266 at 32).
 			return {
 				views: ["pressure", "temperature", "speed"],
-				par: { surface: "fill", gravity: true, pressure: "multigrid", gForce: 2, buoyancy: 2 * s, depletion: 0, fricRate: 0.05, srcT: 500, soak: 0 },
+				par: { surface: "fill", gravity: true, pressure: "multigrid", gForce: 2, buoyancy: 2 * s, depletion: 0, fricRate: 0.05, srcT: 500, soak: 0, sinkSource: 8 * s * s },
 				pin: [0.13, 0.7],
 				levels: [[seed(34, 10), Math.round(34 * s)], [seed(40, 32), Math.round(40 * s)], [seed(46, 53), Math.round(46 * s)]],
 				// The crest gap (rows above the weir) is open air, so left and middle are one cavity and would

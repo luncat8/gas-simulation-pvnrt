@@ -56,7 +56,7 @@ getObj().data().action()
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
 	constants.js — owns the constants shared by both solvers (cell types, TICK, T0, T_MIN, WALL, drag, boost). edit for shared constants.
-	scene-maps.js — owns seeded noise, map helpers, scene-parameter state, the room and vertical-cell builders and the maze generator shared by both scene builders. edit for noise params, map helpers, explicit scene settings, vertical strips, maze.
+	scene-maps.js — owns seeded noise, map helpers, scene-parameter state, the room and vertical-cell builders, the maze generator shared by both scene builders, and trace(), the wall-tracing helper. edit for noise params, map helpers, explicit scene settings, vertical strips, maze.
 	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
 	water.js — owns the incompressible staggered-grid solver, liquid `full | level | fill` profile selection and active surface allocation, balanced source/depletion terms, brushes and ground exchange. edit for passes, profile wiring and water constants.
 	surface.js — owns the free water surface in "level" mode: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
@@ -69,6 +69,10 @@ getObj().data().action()
 	build.js — owns boot of build.html. build.css: its layout; everything else is in style.css.
 	house.js — owns what the player built: placing rules, doors, transfer into `type` and devices, power in use. The only writer of SOLID on build.html.
 	creatures.js — owns walking. house-scenes.js: starting house as data. house-view.js: symbols. palette.js: tools, settings, clicks and drags.
+	water-house-state.js — owns what the player built on water-house.html: walls, doors, taps, drains, creature passability in water, initial levels. The only writer of SOLID/SOURCE/SINK there. edit for placing rules, door following, level placement.
+	water-house-scenes.js — owns the water house sections as data (64-unit coords) and their loader. edit for section layouts, levels, seals, presets.
+	water-house-palette.js — owns the water house tools, clicks and drags, the global tap/drain rate and brush radius. edit for tools and hints, rate and brush ranges.
+	water-house.js — owns boot of water-house.html. build.js/build.html are the gas building page; this is its liquid twin.
 	experiments/ — node measurement scripts. load.js: targets; cases.js: what is measured; its own house.js: deterministic house fixture; bench.js: rounds and logs; compare.js: diff of two logs; utube.js: U-tube equalisation and 10-second level-difference diagnostic.
 - new code goes to its owner, never appended "because the file is already there". no owner exists -> new file + header + map entry.
 - Keep files under ~600 lines where practical. Go beyond that only with a reason
@@ -151,7 +155,7 @@ if user select or ask to stop: end the job with a next step suggestion (prompt t
 
 [rewritten each phase, never accumulated. only constraints that matter right now. delete lines that stopped mattering.]
 
-`archive/0.7.0-multigrid-pressure-plan.md` and `archive/0.8.0-free-surface-look-plan.md` are implemented (selectable multigrid pressure, on by default in the combined `works` scene; drawn free surface with spray). `archive/0.9.0-house-water-plan.md` is revised and next: a separate vertical water-building page — implement it, do not re-draft it.
+0.7.0 (multigrid pressure), 0.8.0 (free-surface look) and 0.9.0 (water house page, `water-house.html`) are implemented; no slice is currently planned. Suggested next, in order: a solver drain API so the water house Restart can keep the player's building; profiling the non-pressure passes at 256² (they bound the tick now); `works` overflow tempo at 256² (its preset rate is clipped by MAX_FLOW).
 the root runs a `gas | liquid` switch; `experiments/logs/root.log` and `experiments/logs/water.log` are the two solver baselines. Run `node experiments/bench.js root water` to renew them; compare hashes with them, times only on one machine.
 Liquid scenes have an authoritative `profile`: `full` (noise/flat/vertical/maze), `level` (`tank`) or `fill` (`utube`/`upwelling`). `par.surface` remains the numerical value `false | "level" | "fill"`; `Water.setSurfaceMode` allocates only the active representation. The full profile still uses the level adapter as a compatibility state until its numerical passes are extracted; do not claim a fully independent fast solver yet.
 `Run.load` reconstructs the liquid solver on grid or profile changes. In `fill` mode a wet cell with only air below is `detached` and keeps its gravity-given fall velocity (capped at `fillSurface.fallSpeed`) instead of being scaled by openness; a cell with water below never is. Surface scenes require `gravity: true` and the header disables Gravity for them; `utube` presets `gForce = 3·N/64`, and `upwelling` is the dedicated hill scene. Full scenes carry explicit gravity like momentum, while scene presets remain local to their scene. Scene/reset loads must clear active-surface and solver scratch state; the pre-scene `volume0`/`mass0 = 4096` baseline at 64² is intentional.

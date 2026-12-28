@@ -1,7 +1,7 @@
 // owns: how objects, the selection and creatures look over the field
 // edit for: symbols, their colours
 
-const SYMBOL = { hot: "#ff6a3d", cold: "#4aa3ff", idle: "#c9ccd3", door: "#e8b76b", blower: "#d8f3ff", creature: "#ffe14d", dark: "rgb(0 0 0 / 0.75)" };
+const SYMBOL = { hot: "#ff6a3d", cold: "#4aa3ff", idle: "#c9ccd3", door: "#e8b76b", blower: "#d8f3ff", creature: "#ffe14d", tap: "#6ec6ff", drain: "#c39bff", dark: "rgb(0 0 0 / 0.75)" };
 const SETTLED = 0.5; // K from the desired temperature, where a heater counts as idle
 const ARROW = [0.48, 0, 0, 0.42, 0, 0.15, -0.45, 0.15, -0.45, -0.15, 0, -0.15, 0, -0.42]; // along, across
 
@@ -43,6 +43,18 @@ function drawHeater(ctx, { target, power }, T, x, y) {
 	ctx.fillRect(x, y, 1, 1);
 	ctx.fillStyle = d > SETTLED ? SYMBOL.hot : d < -SETTLED ? SYMBOL.cold : SYMBOL.idle;
 	ctx.fillRect(x + 0.18, y + 0.18, 0.64, 0.64);
+}
+
+/** A tap lets water in, a drain lets it out: the same square, the drain's middle left dark. */
+function drawTap(ctx, x, y, drain) {
+	ctx.fillStyle = SYMBOL.dark;
+	ctx.fillRect(x, y, 1, 1);
+	ctx.fillStyle = drain ? SYMBOL.drain : SYMBOL.tap;
+	ctx.fillRect(x + 0.18, y + 0.18, 0.64, 0.64);
+	if (drain) {
+		ctx.fillStyle = SYMBOL.dark;
+		ctx.fillRect(x + 0.38, y + 0.38, 0.24, 0.24);
+	}
 }
 
 /** Arrow of the size of a cell. Angles count from right, against the clock. */
