@@ -42,6 +42,15 @@
 					<input type="range" id="opt-buoyancy" min="0" max="8" step="0.05" />
 					<span class="slider-text" id="opt-buoyancy-text"></span>
 				</label>
+				<span class="check-with-note" id="pressure-row" title="How the incompressible pressure field is solved: Jacobi 16 sweeps or a multigrid V-cycle. Multigrid converges further per tick and costs less on large grids.">
+					<label class="check">
+						Pressure solver
+						<select class="tracer-select" id="opt-pressure" aria-label="Pressure solver">
+							<option value="jacobi">Jacobi 16</option>
+							<option value="multigrid">Multigrid</option>
+						</select>
+					</label>
+				</span>
 			</span>
 				<span class="check-with-note">
 					<label class="check">
@@ -143,6 +152,8 @@
 		<script src="gas.js"></script>
 		<script src="surface.js"></script>
 		<script src="water-fill.js"></script>
+		<script src="water-pressure.js"></script>
+		<script src="water-view.js"></script>
 		<script src="water.js"></script>
 		<script src="devices.js"></script>
 		<script src="scene-maps.js"></script>

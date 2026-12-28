@@ -33,6 +33,8 @@ function setupHeader() {
 	const gforceText = $("opt-gforce-text");
 	const buoyancySlider = $("opt-buoyancy");
 	const buoyancyText = $("opt-buoyancy-text");
+	const pressureRow = $("pressure-row");
+	const pressureSelect = $("opt-pressure");
 
 	const gridBtns = GRIDS.map((n) => {
 		const btn = makeButton(`${n} × ${n}`, () => run.load(run.scene, n));
@@ -53,6 +55,7 @@ function setupHeader() {
 	gravityCheck.addEventListener("change", () => run.set({ gravity: gravityCheck.checked }));
 	gforceSlider.addEventListener("input", () => run.set({ gForce: gforceSlider.valueAsNumber }));
 	buoyancySlider.addEventListener("input", () => run.set({ buoyancy: buoyancySlider.valueAsNumber }));
+	if (pressureSelect) pressureSelect.addEventListener("change", () => run.set({ pressure: pressureSelect.value }));
 
 	const sync = () => {
 		const { N } = run.gas;
@@ -76,6 +79,8 @@ function setupHeader() {
 		setText(buoyancyText, `×${buoyancy.toFixed(2)}`);
 		if (gforceRow) gforceRow.title = GFORCE_TITLE[run.mode] ?? "";
 		if (buoyancyRow) buoyancyRow.title = BUOYANCY_TITLE[run.mode] ?? "";
+		if (pressureRow) pressureRow.hidden = run.mode !== "liquid";
+		if (pressureSelect) pressureSelect.value = run.gas.par.pressure ?? "jacobi";
 	};
 
 	sync();

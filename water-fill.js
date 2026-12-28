@@ -11,6 +11,11 @@ const FILL_EPS = 1e-3;
 // (CFL 0.45 of a 1/60 s tick).
 const FALL_SPEED = 16;
 const FALL_SPEED_MAX = 26;
+// A cell only counts as supported by the water below if that water is bulk: thinner than half a cell and
+// it cannot carry the load (the face's openness scales the projected velocity to ~fill of it, so anything
+// resting on a film creeps at a fraction of a cell per second and hangs in the air). The pressure domain
+// (`bulk`) uses the same threshold; the still-tank surface, whose thin cells sit on full ones, is untouched.
+const SUPPORT_FILL = 0.5;
 
 /** Volume-fraction surface. Shares the FreeSurface interface Water calls (wet, body, prevFrac,
  *  capture/relabel, totalVolume, fraction, setLevelAt, exchange) so the solver swaps modes at
@@ -69,17 +74,18 @@ class FractionalSurface {
 		return this.solid[i] ? 0 : Math.min(1, Math.max(0, this.fill[i]));
 	}
 
-	/** Wet cells with air below and nothing but wet cells under them either: a drop or a jet in flight.
-	 *  Bottom-up so a chain of wet cells above the same gap shares the flag, and a supported surface
-	 *  film (a wet cell below) never does — that film is the pressurised body's boundary, and letting
-	 *  its velocity go unscaled is what pumps a still tank's surface (findings: free surface).
-	 *  Once per tick: transport moves a cell by well under a cell per tick. */
+	/** Wet cells with only air or thin films under them: a drop, a jet in flight, or a neck of film that
+	 *  cannot carry its own load. Bottom-up so a chain of wet cells above the same gap shares the flag,
+	 *  and a supported surface film (bulk water, fill > SUPPORT_FILL, below) never does — that film is
+	 *  the pressurised body's boundary, and letting its velocity go unscaled is what pumps a still
+	 *  tank's surface (findings: free surface). Once per tick: transport moves a cell by well under a
+	 *  cell per tick. */
 	updateDetached() {
 		const { N, W, solid, fill, wet, detached } = this;
 		for (let y = N; y >= 1; y--)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const below = i + W;
-				detached[i] = y < N && wet[i] && !solid[below] && (fill[below] <= FILL_EPS || detached[below]) ? 1 : 0;
+				detached[i] = y < N && wet[i] && !solid[below] && (fill[below] <= SUPPORT_FILL || detached[below]) ? 1 : 0;
 			}
 	}
 

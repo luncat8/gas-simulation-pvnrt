@@ -101,31 +101,34 @@ class ColorRange {
 const WALL_COLOR = 0xff322d2b; // neutral grey, as ABGR: not a data colour
 // Cells above a water level: air in every liquid view, so the surface reads as a line.
 const AIR_COLOR = pack(91, 100, 112);
-// Fill mode paints a partial cell as water over air in proportion to its fill, so a thin surface
-// layer reads as a film at the surface it belongs to, not as a second hard surface above it.
-const blendAir = (color, f) => f >= 1 ? color : pack(
-	Math.round((AIR_COLOR & 255) * (1 - f) + (color & 255) * f),
-	Math.round(((AIR_COLOR >> 8) & 255) * (1 - f) + ((color >> 8) & 255) * f),
-	Math.round(((AIR_COLOR >> 16) & 255) * (1 - f) + ((color >> 16) & 255) * f));
 
 // Which cells count for the extent.
 const ALL = 0;
 const FREE = 1; // not a source or sink, whose values are pinned
 const FILLED = 2; // holds gas
 
+/** The water surface view when the scene draws a fill surface, else null. */
+const waterPainter = (g) => {
+	const fillArr = g.par.surface === "fill" && g.waterView ? g.fillSurface.fill : null;
+	return fillArr ? g.waterView : null;
+};
+
 /** Colour every cell of the field into px (N*N packed RGBA). Walls are grey in the views of the gas. */
 function paintField(mode, g, range, px, seen) {
+	const wv = waterPainter(g);
+	if (wv) wv.surface(g);
 	if (mode === "speed") paintSpeed(g, range.hi, px, seen);
 	else if (mode === "direction") paintDirection(g, range.hi, px);
 	else if (mode === "pressure") paintLinear(g, g.liquid ? g.p : g.U, g.liquid ? 1 : R, range, g.liquid ? TABLES.waterPressure : TABLES.pressure, px, FREE, seen);
 	else if (mode === "temperature") paintLinear(g, g.T, 1, range, TABLES.temperature, px, FILLED, seen);
 	else if (mode === "friction") paintLinear(g, g.fric, g.par.fricRate, range, TABLES.friction, px, ALL, seen);
 	else paintLinear(g, g.ground, 1, range, TABLES.ground, px, ALL, seen);
+	if (wv) wv.spray(g, px);
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
 	const { N, W, type, solid, wet } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
-	const fillArr = g.par.surface === "fill" ? g.fillSurface.fill : null;
+	const wv = waterPainter(g), fillArr = wv ? g.fillSurface.fill : null;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -139,7 +142,11 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 			}
 			const v = a[i] * scale, t = (v - lo) * k;
 			const color = lut[t > 0 ? (t < top ? t | 0 : top) : 0];
-			px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
+			if (fillArr) {
+				const x = i - y * W - 1;
+				if (g.fillSurface.detached[i]) wv.collect(i);
+				px[o++] = wv.surfacePixel(color, fillArr[i], y - 1, x);
+			} else px[o++] = color;
 			if (only === ALL || (only === FREE ? type[i] === 0 : g.liquid || n[i] > OCCUPIED)) {
 				if (v < min) min = v;
 				if (v > max) max = v;
@@ -151,7 +158,7 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 
 function paintSpeed(g, hi, px, seen) {
 	const { N, W, u, v, solid, wet } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
-	const fillArr = g.par.surface === "fill" ? g.fillSurface.fill : null;
+	const wv = waterPainter(g), fillArr = wv ? g.fillSurface.fill : null;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -175,7 +182,11 @@ function paintSpeed(g, hi, px, seen) {
 			}
 			const s = Math.sqrt(a * a + b * b), t = k * s;
 			const color = lut[t < top ? t | 0 : top];
-			px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
+			if (fillArr) {
+				const x = i - y * W - 1;
+				if (g.fillSurface.detached[i]) wv.collect(i);
+				px[o++] = wv.surfacePixel(color, fillArr[i], y - 1, x);
+			} else px[o++] = color;
 			if (g.liquid || n[i] > OCCUPIED) {
 				if (s < min) min = s;
 				if (s > max) max = s;
@@ -188,7 +199,7 @@ function paintSpeed(g, hi, px, seen) {
 /** Hue is the heading: 0 = right, 90 = up, 180 = left, 270 = down. Below 5% of top speed it fades to black. */
 function paintDirection(g, hi, px) {
 	const { N, W, u, v, solid, wet } = g, lut = TABLES.direction;
-	const fillArr = g.par.surface === "fill" ? g.fillSurface.fill : null;
+	const wv = waterPainter(g), fillArr = wv ? g.fillSurface.fill : null;
 	const turn = HUES / (2 * Math.PI), top = SHADES - 1, k = (0.5 * top) / (0.05 * hi);
 	for (let y = 1, o = 0; y <= N; y++)
 		for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -210,7 +221,11 @@ function paintDirection(g, hi, px) {
 			const s = k * Math.sqrt(a * a + b * b);
 			const hue = Math.round(Math.atan2(-b, a) * turn) & (HUES - 1);
 			const color = lut[(s < top ? s | 0 : top) * HUES + hue];
-		px[o++] = fillArr ? blendAir(color, fillArr[i]) : color;
+			if (fillArr) {
+				const x = i - y * W - 1;
+				if (g.fillSurface.detached[i]) wv.collect(i);
+				px[o++] = wv.surfacePixel(color, fillArr[i], y - 1, x);
+			} else px[o++] = color;
 		}
 }
 

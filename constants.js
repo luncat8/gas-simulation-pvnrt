@@ -15,3 +15,5 @@ const MIN_FRICTION = -30; // 1/s
 const MAX_SUB = 16; // beyond this the simulation slows down instead of going unstable
 const DRAG = 0.5; // 1/s, background drag so sloshing dies out
 const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
+// Jacobi diagonal regulariser: keeps even a closed body positive definite. Shared by the Jacobi and multigrid paths.
+const PRESSURE_REG = 1e-4;

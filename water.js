@@ -9,7 +9,6 @@ const MAX_SPEED = 30;
 // Jacobi sweeps on this grid: 16 costs ~30% less than 32 and leaves the same divergence (6e-3 at 256).
 // Red-black SOR converged in fewer sweeps but cost more per sweep and blew up below eight.
 const PRESSURE_ITERS = 16;
-const PRESSURE_REG = 1e-4;
 const GRAVITY = 10; // cells/s^2 at the 64 grid of gravity on the v faces, scaled by 64 / N. The projection settles it into a depth pressure
 // Boussinesq gain: a temperature anomaly of T0 changes the downward pull by twice gravity.
 // Hot cells rise and cold cells sink; a uniform temperature still has no buoyancy perturbation.
@@ -113,6 +112,8 @@ class Water {
 		this.levelSurface = null;
 		this.fillSurface = null;
 		this.surfaces = null;
+		this.pressure = new Pressure(N);
+		this.waterView = new WaterView(N);
 		this.setSurfaceMode(par.surface || false);
 		this.reset();
 	}
@@ -685,31 +686,36 @@ class Water {
 		} else
 			for (let y = 1; y <= N; y++)
 				for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) rhs[i] -= correction;
-		for (let k = 0; k < PRESSURE_ITERS; k++) {
-			for (let y = 1; y <= N; y++)
-				for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
-					if (solid[i] || (surf && !domain[i])) {
-						p1[i] = 0;
-						continue;
+		if (par.pressure === "multigrid")
+			// Warm-starts from `p` like the Jacobi path; the V-cycle converges further per tick on large grids.
+			this.pressure.solve(par, domain, solid, rhs, p);
+		else {
+			for (let k = 0; k < PRESSURE_ITERS; k++) {
+				for (let y = 1; y <= N; y++)
+					for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+						if (solid[i] || (surf && !domain[i])) {
+							p1[i] = 0;
+							continue;
+						}
+						let neighbours = 0, total = 0, active = 0;
+						if (x > 1 && !solid[i - 1] && (!surf || domain[i - 1])) { total += p[i - 1]; active++; }
+						else if (fillMode && x > 1 && !solid[i - 1]) active++;
+						if (x < N && !solid[i + 1] && (!surf || domain[i + 1])) { total += p[i + 1]; active++; }
+						else if (fillMode && x < N && !solid[i + 1]) active++;
+						if (y > 1 && !solid[i - W] && (!surf || domain[i - W])) { total += p[i - W]; active++; }
+						else if (fillMode && y > 1 && !solid[i - W]) active++;
+						if (y < N && !solid[i + W] && (!surf || domain[i + W])) { total += p[i + W]; active++; }
+						else if (fillMode && y < N && !solid[i + W]) active++;
+						neighbours = active;
+						p1[i] = neighbours ? (total - rhs[i]) / (neighbours + PRESSURE_REG) : 0;
 					}
-					let neighbours = 0, total = 0, active = 0;
-					if (x > 1 && !solid[i - 1] && (!surf || domain[i - 1])) { total += p[i - 1]; active++; }
-					else if (fillMode && x > 1 && !solid[i - 1]) active++;
-					if (x < N && !solid[i + 1] && (!surf || domain[i + 1])) { total += p[i + 1]; active++; }
-					else if (fillMode && x < N && !solid[i + 1]) active++;
-					if (y > 1 && !solid[i - W] && (!surf || domain[i - W])) { total += p[i - W]; active++; }
-					else if (fillMode && y > 1 && !solid[i - W]) active++;
-					if (y < N && !solid[i + W] && (!surf || domain[i + W])) { total += p[i + W]; active++; }
-					else if (fillMode && y < N && !solid[i + W]) active++;
-					neighbours = active;
-					p1[i] = neighbours ? (total - rhs[i]) / (neighbours + PRESSURE_REG) : 0;
-				}
-			const swap = p;
-			p = p1;
-			p1 = swap;
+				const swap = p;
+				p = p1;
+				p1 = swap;
+			}
+			this.p = p;
+			this.p1 = p1;
 		}
-		this.p = p;
-		this.p1 = p1;
 		const pressure = p;
 		if (fillMode) {
 			const { body, anchored, pSum, pCount } = fillSurface;
@@ -741,14 +747,17 @@ class Water {
 					const openV = domain[i] && domain[down] ? Math.min(fillArr[i], fillArr[down]) : domain[i] ? fillArr[i] : domain[down] ? fillArr[down] : 0;
 					const rawU = x === N || solid[i] || solid[right] ? 0 : u[i] - (pressure[right] - pressure[i]);
 					let rawV = y === N || solid[i] || solid[down] ? 0 : v[i] - (pressure[down] - pressure[i]);
-					// A detached cell keeps the velocity gravity gave it: the projection cannot see it, so
+					// A detached cell falling keeps the velocity gravity gave it: the projection cannot see it, so
 					// scaling it by openness would cancel the fall every substep. Capped at fillSurface.fallSpeed.
+					// Rising motion stays on the openness path: the projection still has to arbitrate the
+					// plume's buoyancy, or detached crest cells keep their launch velocity and shatter into
+					// cannon-fire spray (measured: frames at 10 s after detaching necks).
 					const free = fillSurface.detached[i] === 1;
 					if (free) rawV = Math.max(-fillSurface.fallSpeed, Math.min(fillSurface.fallSpeed, rawV));
 					fillSurface.rawU[i] = rawU;
 					fillSurface.rawV[i] = rawV;
 					u1[i] = rawU * openU;
-					v1[i] = free ? rawV : rawV * (openV || (wet[i] && wet[down] ? fillArr[i] : 0));
+					v1[i] = free && rawV > 0 ? rawV : rawV * (openV || (wet[i] && wet[down] ? fillArr[i] : 0));
 				} else {
 					u1[i] = x === N || solid[i] || solid[right] || (surf && (!wet[i] || !wet[right])) ? 0 : u[i] - (pressure[right] - pressure[i]);
 					v1[i] = y === N || solid[i] || solid[down] || (surf && (!wet[i] || !wet[down])) ? 0 : v[i] - (pressure[down] - pressure[i]);

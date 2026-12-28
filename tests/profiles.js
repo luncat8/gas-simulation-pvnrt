@@ -185,3 +185,25 @@ describe("scene-local liquid profiles", () => {
 		assert.deepEqual(waterState(reloaded.gas), waterState(fresh.gas));
 	});
 });
+
+describe("pressure solver switching", () => {
+	it("moves no state on a jacobi -> multigrid -> jacobi switch, and the sim keeps the volume exactly", () => {
+		const g = new Water(64, { ...DEFAULTS, pressure: "jacobi" });
+		loadScene(g, "vertical");
+		assert.equal(g.par.pressure, "jacobi");
+		for (let k = 0; k < 30; k++) g.step();
+		const snapshot = waterState(g);
+		g.par.pressure = "multigrid"; // flip and flip back without stepping
+		g.par.pressure = "jacobi";
+		assert.deepEqual(waterState(g), snapshot);
+		g.par.pressure = "multigrid";
+		for (let k = 0; k < 60; k++) g.step();
+		assert.ok([g.T, g.p, g.u, g.v].every((a) => a.every(Number.isFinite)));
+		assert.equal(g.volume, snapshot.volume); // closed box, solver-independent conservation
+		g.par.pressure = "jacobi";
+		for (let k = 0; k < 60; k++) g.step();
+		assert.ok([g.T, g.p, g.u, g.v].every((a) => a.every(Number.isFinite)));
+		assert.equal(g.volume, snapshot.volume);
+		assert.equal(g.par.pressure, "jacobi");
+	});
+});

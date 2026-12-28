@@ -16,6 +16,7 @@ const WATER_DEFAULTS = {
 	viscosity: 0.05,
 	sky: false,
 	surface: false, // false | "level" | "fill": a scene that has a free water level sets it; it never carries over
+	pressure: "jacobi", // "jacobi" | "multigrid": how the pressure field is solved; a user setting, survives scene loads
 };
 
 const WATER_SCENES = {
@@ -93,13 +94,53 @@ const WATER_SCENES = {
 		profile: "fill",
 		// A hot submerged source in a part-filled tank: the fill surface can show the rising plume and its hill.
 		build(g) {
-			const { N } = g, s = Math.max(1, N / 64);
+			const { N } = g, s = Math.max(1, N / 64), scale = 64 / N;
 			room(g, 0, 0, 63, 63);
 			block(g, 0.5, 0.85, 4, SOURCE);
 			const seed = (Math.round(0.75 * N) + 1) * g.W + Math.round(0.25 * N) + 1;
 			// Buoyancy rides the grid, not gForce: the per-cell buoyant pull falls as 64/N, while scaling the
 			// hydrostatic force instead dips the surface at 128 (measured, findings: free surface).
-			return { par: { surface: "fill", gravity: true, gForce: 2, buoyancy: 2 * s, depletion: 0, srcT: 500, soak: 0 }, pin: [0.5, 0.4], levels: [[seed, Math.round(0.55 * N)]] };
+			// Ambient drain balances the source (8/s over ~2000 wet cells): without it the level rises forever,
+			// the mound hits the ceiling and the scene degenerates into ceiling sludge. With it the tank
+			// holds a steady plume and an unchanging fill, and thin spray crumbs evaporate instead of hazing.
+			return { par: { surface: "fill", gravity: true, gForce: 2, buoyancy: 2 * s, depletion: 0.004 * scale, srcT: 500, soak: 0 }, pin: [0.5, 0.4], levels: [[seed, Math.round(0.55 * N)]] };
+		},
+	},
+	works: {
+		label: "Waterworks",
+		profile: "fill",
+		// One tank that shows every fill regime at once: a buoyant hill crests a weir in the left chamber,
+		// the overflow sheet pools in the middle, and the middle drains through a seeping dam into the
+		// right leg of a U-tube. The multigrid solver is on by default; it is the stress test for it.
+		build(g) {
+			const { N, W, type, fric } = g, s = Math.max(1, Math.round(N / 64));
+			room(g, 0, 0, 63, 63);
+			block(g, 0.13, 0.86, 3, SOURCE);
+			// Weir between the left and middle chambers, crest at row 32. y grows downward (gravity pulls +y):
+			// the wall stands on the floor and the passage opens above its crest, so the hill must rise
+			// above row 32 before any water reaches the middle chamber.
+			for (let y = 32 * s; y < N; y++) type.fill(SOLID, (y + 1) * W + 20 * s + 1, (y + 1) * W + 22 * s + 1);
+			// Dam between the middle and the U-tube leg; a friction foot below its solid part. The foot is
+			// gate-rough (fric >= WALL / rate at every practical rate): it is SOLID to the labeller, so the
+			// middle and the U-tube leg are two bodies and the seed levels below persist — any rate, not
+			// just the placement. At rate 0 the wall threshold is gone and the drag vanishes, so the passage
+			// opens exactly when the dam slider reaches zero: water passes below the dam, as the scene
+			// describes. MAZE_WALL would read as open drag at the default rate and the chambers would label
+			// as one body, collapsing the level difference at the first relabel.
+			for (let y = s; y < 46 * s; y++) type.fill(SOLID, (y + 1) * W + 42 * s + 1, (y + 1) * W + 44 * s + 1);
+			for (let y = 46 * s; y < N; y++) fric.fill(1e6, (y + 1) * W + 42 * s + 1, (y + 1) * W + 44 * s + 1);
+			const seed = (row, x) => (Math.round(row * s) + 1) * W + Math.round(x * s) + 1;
+			// Buoyancy rides the grid like the upwelling scene; gForce stays at the hill value (2) and the
+			// slower U-tube equalisation is accepted: this scene is a numerical test, not a tempo demo.
+			return {
+				views: ["pressure", "temperature", "speed"],
+				par: { surface: "fill", gravity: true, pressure: "multigrid", gForce: 2, buoyancy: 2 * s, depletion: 0, fricRate: 0.05, srcT: 500, soak: 0 },
+				pin: [0.13, 0.7],
+				levels: [[seed(34, 10), Math.round(34 * s)], [seed(40, 32), Math.round(40 * s)], [seed(46, 53), Math.round(46 * s)]],
+				// The crest gap (rows above the weir) is open air, so left and middle are one cavity and would
+				// take one common level; seal it while the levels are placed, then reopen it.
+				seals: [[20 * s, 0, 21 * s + 1, 32 * s - 1]],
+			};
 		},
 	},
 	tank: {
@@ -146,11 +187,21 @@ function loadWaterScene(g, id, scenes = WATER_SCENES, userPar) {
 	// the chambers merge into one cavity and a later level would empty an earlier chamber (Rate=0 reload).
 	const levels = setup.levels ?? [];
 	if (levels.length) {
-		const { fricOn, fricRate } = g.par;
+		const { W, type } = g, { fricOn, fricRate } = g.par;
 		g.par.fricOn = true;
 		g.par.fricRate = Math.max(1, fricRate);
 		g.markSolid();
+		// A chamber open to the one next to it over a weir crest is one cavity, so its levels cannot be placed
+		// separately: the scene may name rect cells ([x0, y0, x1, y1], storage indices, inclusive) that are
+		// solid only while the levels are placed, sealing such passages.
+		const seals = setup.seals ?? [];
+		for (const [x0, y0, x1, y1] of seals)
+			for (let y = y0; y <= y1; y++) type.fill(SOLID, (y + 1) * W + x0 + 1, (y + 1) * W + x1 + 2);
+		if (seals.length) g.markSolid();
 		for (const [cell, row] of levels) g.setLevel(cell, row);
+		if (seals.length)
+			for (const [x0, y0, x1, y1] of seals)
+				for (let y = y0; y <= y1; y++) type.fill(0, (y + 1) * W + x0 + 1, (y + 1) * W + x1 + 2);
 		g.par.fricOn = fricOn;
 		g.par.fricRate = fricRate;
 		g.markSolid();

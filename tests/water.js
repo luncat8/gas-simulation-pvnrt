@@ -8,7 +8,7 @@ const { load } = require("../experiments/load.js");
 
 const {
 	Water, TICK, T0, T_MIN, SOURCE, SINK, SOLID, WALL, DEFAULTS, SCENES, loadScene,
-	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE, GRAVITY, AIR_COLOR, paintField,
+	MAX_DEPLETION_RATE, MAX_SOURCE_CURRENT, MAX_FLOW, noise, FRICTION_NOISE, GRAVITY, AIR_COLOR, paintField, WaterView,
 } = load("water");
 
 const index = (g, x, y) => (y + 1) * g.W + x + 1;
@@ -850,6 +850,98 @@ describe("fractional fill surface (0.6.1)", () => {
 		run(g, 600);
 		const ratio = Math.abs(colSum(g, 48) - colSum(g, 16)) / initial;
 		assert.ok(ratio < 0.2, `level difference after 10 s: ${(ratio * 100).toFixed(1)}%`);
+		assert.ok(finite(g));
+	});
+});
+
+describe("multigrid pressure", () => {
+	it("leaves the divergence of a closed box below the 16-sweep Jacobi value", () => {
+		const worst = (solver) => {
+			const g = new Water(64, { ...DEFAULTS, pressure: solver });
+			loadScene(g, "noise");
+			g.par.pressure = solver; // the header applies the setting the same way
+			let peak = 0;
+			for (let k = 0; k < 120; k++) {
+				g.step();
+				if (k >= 60 && g.divMax > peak) peak = g.divMax;
+			}
+			return peak;
+		};
+		const jacobi = worst("jacobi"), mg = worst("multigrid");
+		assert.ok(mg < jacobi * 0.5, `multigrid ${mg} vs jacobi ${jacobi}`);
+	});
+
+	it("keeps a still tank under multigrid for 3600 ticks with the volume flat and the speed unchanged", () => {
+		const still = (solver) => {
+			const g = world(16, { surface: true, depletion: 0, gravity: true, pressure: solver });
+			g.setLevel(index(g, 0, 0), 6);
+			const start = g.volume;
+			run(g, 3600);
+			return { g, start };
+		};
+		const jacobi = still("jacobi"), mg = still("multigrid");
+		assert.ok(Math.abs(mg.g.volume - mg.start) < 1e-9, `volume ${mg.start} -> ${mg.g.volume}`);
+		assert.ok(mg.g.volume === jacobi.g.volume, `level volume ${mg.g.volume} vs ${jacobi.g.volume}`);
+		assert.ok(mg.g.sMax <= Math.max(jacobi.g.sMax * 1.5, 2e-3), `speed ${mg.g.sMax} vs ${jacobi.g.sMax}`);
+		assert.ok(finite(mg.g));
+	});
+});
+
+describe("free-surface paint (0.8.0)", () => {
+	const fakeGrid = () => {
+		const N = 8, W = N + 2, size = W * W;
+		const fa = new Float32Array(size), bulk = new Uint8Array(size), wet = new Uint8Array(size), solid = new Uint8Array(size), detached = new Uint8Array(size);
+		const at = (x, y) => (y + 1) * W + x + 1;
+		const fill = (x, y0, y1, f) => { for (let y = y0; y <= y1; y++) { fa[at(x, y)] = f; wet[at(x, y)] = 1; bulk[at(x, y)] = f > 0.5 ? 1 : 0; } };
+		fill(0, 4, 7, 1); fill(1, 4, 7, 1); fill(2, 6, 7, 1); // a step down toward the right
+		fa[at(4, 2)] = 1; wet[at(4, 2)] = 1; bulk[at(4, 2)] = 1; detached[at(4, 2)] = 1; // a droplet above an empty column
+		fa[at(5, 5)] = 0.3; wet[at(5, 5)] = 1; // a film with no bulk below
+		for (let y = 0; y < N; y++) for (const x of [6]) { solid[at(x, y)] = 1; } // a full-height wall column
+		fill(7, 2, 7, 1); // drawn next to the wall
+		return { N, W, solid, fillSurface: { fill: fa, bulk, wet, detached } };
+	};
+
+	it("gives an empty column no water, excludes droplets from the line, and flattens taps across a wall", () => {
+		const wv = new WaterView(8).surface(fakeGrid());
+		const raw = Array.from(wv.raw.slice(0, 8));
+		for (const [k, expected] of [4, 4, 6, 8, 8, 5.7, 8, 2].entries())
+			assert.ok(Math.abs(raw[k] - expected) < 1e-6, `raw[${k}] = ${raw[k]}, expected ${expected}`);
+		assert.equal(wv.h[3], 8, "a column with no water is air top to bottom");
+		assert.equal(wv.h[4], 8, "a detached droplet does not lower the line");
+		assert.ok(Math.abs(wv.h[1] - 4.4) < 1e-6, `wet tap pulls: ${wv.h[1]}`);
+		assert.ok(Math.abs(wv.h[2] - 28 / 6) < 1e-6, `empty tap contributes no weight: ${wv.h[2]}`);
+		assert.equal(wv.h[7], 2, "a tap across a full-height wall repeats this column");
+		assert.equal(wv.h[6], 8, "an empty wall column is air");
+	});
+
+	it("paints dry columns air, full body below the smoothed line, and a slope on the crossing row", () => {
+		const wv = new WaterView(8);
+		wv.h.set([4, 4.4, 4.667, 8, 8, 5.3, 8, 2]);
+		const color = 0xff112233;
+		assert.equal(wv.surfacePixel(color, 0, 7, 3), AIR_COLOR, "empty column stays air below the grid");
+		assert.equal(wv.surfacePixel(color, 0, 2, 0), AIR_COLOR, "dry row is air");
+		assert.equal(wv.surfacePixel(color, 1, 5, 0), color, "body below the line is full colour");
+		const crossing = wv.surfacePixel(color, 1, 4, 2);
+		assert.notEqual(crossing, color);
+		assert.notEqual(crossing, AIR_COLOR, "the crossing row blends");
+		const film = wv.surfacePixel(color, 0.3, 4, 5);
+		assert.notEqual(film, AIR_COLOR, "a film above the line stays faint but visible");
+	});
+
+	it("draws a detached cell as a droplet instead of paint it leaves alone", () => {
+		const g = world(16, { surface: "fill", depletion: 0, gravity: true });
+		g.setLevel(index(g, 0, 0), 10);
+		const drop = index(g, 8, 2);
+		g.fillSurface.fill[drop] = 0.5;
+		g.fillSurface.wet[drop] = 1;
+		g.fillSurface.labelsDirty = true;
+		const extent = { min: 0, max: 0 }, pixels = new Uint32Array(16 * 16);
+		paintField("temperature", g, { lo: 299, hi: 301 }, pixels, extent);
+		const plain = pixels[2 * 16 + 8];
+		g.fillSurface.detached[drop] = 1;
+		paintField("temperature", g, { lo: 299, hi: 301 }, pixels, extent);
+		assert.notEqual(pixels[2 * 16 + 8], plain, "the spray pass repaints the droplet cell");
+		assert.equal(g.waterView.dropCount, 0, "the spray pass consumes the droplet list");
 		assert.ok(finite(g));
 	});
 });
