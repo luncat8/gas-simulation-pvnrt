@@ -171,7 +171,7 @@ class Devices {
 		const { n, U, T, type, solid, dt } = this.gas;
 		for (let k = 0; k < this.heaterCount; k++) {
 			const id = this.heaters[k], i = this.cells[id], power = this.powers[id];
-			if (!power || solid[i] || type[i] === SOURCE || type[i] === SINK || type[i] === AIR || n[i] <= 0) continue;
+			if (!power || solid[i] || type[i] === SOURCE || type[i] === SINK || type[i] === AIR || n[i] <= 0 || this.gas.surfaceFill?.[i] > 0) continue;
 			const diff = this.targets[id] - T[i];
 			if (Math.abs(diff) < 1e-4) continue; // float32 temperature has already reached the target
 			const limit = power * dt, e = Math.max(-limit, Math.min(limit, n[i] * diff * CV));
@@ -188,7 +188,7 @@ class Devices {
 		const { n, u, v, solid, W, dt } = this.gas;
 		for (let k = 0; k < this.faceCount; k++) {
 			const i = this.faces[k], axis = this.axes[k], j = i + (axis ? W : 1);
-			if (solid[i] || solid[j]) continue;
+			if (solid[i] || solid[j] || this.gas.surfaceFill?.[i] > 0 || this.gas.surfaceFill?.[j] > 0) continue;
 			const target = this.faceTargets[k], power = this.facePowers[k], vel = axis ? v : u;
 			if (!target || !power) continue;
 			const m = 0.5 * (n[i] + n[j]);

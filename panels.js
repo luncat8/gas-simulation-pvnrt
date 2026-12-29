@@ -177,7 +177,7 @@ function setupPanels(container, views) {
 		for (const m of modeKeys) {
 			const opt = document.createElement("option");
 			opt.value = m;
-			opt.textContent = modeLabel(m, run.gas.liquid);
+			opt.textContent = modeLabel(m, run.gas.liquid, run.gas.combined);
 			picker.appendChild(opt);
 		}
 		picker.value = initial;
@@ -207,7 +207,7 @@ function setupPanels(container, views) {
 			const slack = (hi - lo) * 0.01;
 			const under = min < lo - slack, over = max > hi + slack;
 			setText(legendLo, turn ? "0°" : fmt(lo));
-			const unit = modeUnit(mode, run.gas.liquid);
+			const unit = modeUnit(mode, run.gas.liquid, run.gas.combined);
 			setText(legendHi, turn ? "360°" : `${fmt(hi)} ${unit}`);
 			const showActual = !turn && min <= max;
 			legendActual.hidden = !showActual;
@@ -224,12 +224,16 @@ function setupPanels(container, views) {
 		};
 
 		const updateTools = () => {
-			const mode = panel.mode, g = run.gas, par = g.par, liquid = Boolean(g.liquid);
-			section.setAttribute("aria-label", modeLabel(mode, run.gas.liquid));
+			const mode = panel.mode, g = run.gas, par = g.par, liquid = Boolean(g.liquid), combined = Boolean(g.combined);
+			section.setAttribute("aria-label", modeLabel(mode, run.gas.liquid, run.gas.combined));
 			const brush = pointer.brush(panel), { builder } = pointer, building = builder !== null && builder.active;
 			const tool = building ? builder.tool : TOOLS[brush];
 			let hintText = tool ? tool.hint : mode === "speed" ? "How fast the gas moves." : "Hue shows where the gas is heading.";
-			if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: sink. Water does not compress, so a body only flows when it has both and the weaker side sets the pace.";
+			if (combined && brush === "pressure") hintText = "Air shows ideal-gas pressure in kPa; water shows its relative projection potential. Left: tap or gas source. Right: drain or gas sink.";
+			else if (combined && brush === "temperature") hintText = "Left: heat air and water. Right: cool them. Surface heat exchange conserves energy across the free surface.";
+			else if (combined && mode === "speed") hintText = "How fast the air and water move.";
+			else if (combined && mode === "direction") hintText = "Hue shows where the air and water are heading.";
+			else if (liquid && brush === "pressure") hintText = "Relative pressure is the projection potential in arbitrary units; its gradient drives flow. Left: source. Right: sink. Water does not compress, so a body only flows when it has both and the weaker side sets the pace.";
 			else if (liquid && brush === "temperature") hintText = "Left: heat the water. Right: cool it.";
 			else if (liquid && mode === "speed") hintText = "How fast the water moves.";
 			else if (liquid && mode === "direction") hintText = "Hue shows where the water is heading.";
@@ -245,8 +249,8 @@ function setupPanels(container, views) {
 			toolsTemperature.hidden = building || mode !== "temperature";
 			toolsMap.hidden = building || mode !== "friction";
 			toolsGround.hidden = building || mode !== "ground";
-			roofBtn.hidden = liquid;
-			roofsIdle.hidden = liquid || brush !== "roof" || par.sky;
+			roofBtn.hidden = liquid && !combined;
+			roofsIdle.hidden = liquid && !combined || brush !== "roof" || par.sky;
 			if (mode === "temperature") {
 				const pos = conductPosition(par.conduct), value = String(Number(par.conduct.toPrecision(2)));
 				if (Math.abs(conductSlider.valueAsNumber - pos) > 0.05) conductSlider.value = String(pos);
@@ -343,7 +347,7 @@ function setupPanels(container, views) {
 		run.on("hud", updateLegend);
 		// A solver switch relabels the pickers and swaps the pressure palette.
 		run.on("mode", () => {
-			for (const opt of picker.options) opt.textContent = modeLabel(opt.value, run.gas.liquid);
+			for (const opt of picker.options) opt.textContent = modeLabel(opt.value, run.gas.liquid, run.gas.combined);
 			updateLegendBar();
 			updateLegend();
 		});

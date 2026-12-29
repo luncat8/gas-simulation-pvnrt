@@ -1,4 +1,4 @@
-// owns: what the player built on build-gravity.html (liquid mode): walls, doors, taps, drains, creatures, initial levels
+// owns: what the player built on build-gravity.html (liquid and combined): walls, doors, fittings, creatures, initial levels
 // edit for: placing rules, door following, creature passability in water, level placement
 
 const WATER_FITTINGS = {
@@ -163,6 +163,109 @@ class WaterHouseState {
 		for (let k = 0; k < this.doors.length; k++) {
 			const cell = this.doors[k][0];
 			type[cell] = this.doors[k][1].opened || this.creatures.on(cell) ? 0 : SOLID;
+		}
+		this.gas.markSolid();
+	}
+}
+
+/**
+ * Combined building: walls and doors belong to both domains, taps and drains to water, and heaters
+ * and blowers to air. The two type maps stay separate so a tap is never also a gas source.
+ */
+class CombinedHouseState extends House {
+	constructor(gas) {
+		super(gas);
+		this.fittings = { ...FITTINGS, ...WATER_FITTINGS };
+	}
+
+	setType(cell, kind) {
+		this.gas.type[cell] = kind;
+		this.gas.gas.type[cell] = kind === SOLID || kind === AIR ? kind : 0;
+	}
+
+	load(setup) {
+		super.load(setup);
+		const { house: { objects = [] } = {}, levels = [], seals = [] } = setup;
+		for (const [kind, x, y] of objects) {
+			if (kind === "door") continue;
+			this.setType(this.cell(Math.round(x * this.gas.N / 64), Math.round(y * this.gas.N / 64)), kind === "tap" ? SOURCE : kind === "drain" ? SINK : 0);
+		}
+		for (const [cell] of this.doors) this.setType(cell, SOLID);
+		const sealCells = [];
+		for (const [x0, y0, x1, y1] of seals)
+			for (let y = Math.round(y0 * this.gas.N / 64); y < Math.round((y1 + 1) * this.gas.N / 64); y++)
+				for (let x = Math.round(x0 * this.gas.N / 64); x < Math.round((x1 + 1) * this.gas.N / 64); x++) {
+					const cell = this.at(x, y);
+					if (cell >= 0) { sealCells.push([cell, this.gas.type[cell]]); this.setType(cell, SOLID); }
+				}
+		this.gas.markSolid();
+		for (const [x, row] of levels) {
+			const cell = this.cell(Math.round(x * this.gas.N / 64), Math.round(row * this.gas.N / 64));
+			if (cell >= 0) this.gas.setLevel(cell, Math.round(row * this.gas.N / 64));
+		}
+		for (const [cell, was] of sealCells) this.setType(cell, was);
+		this.sync();
+		this.gas.markSolid();
+	}
+
+	at(x, y) {
+		const { N, W } = this.gas;
+		if (x < 0 || y < 0 || x >= N || y >= N) return -1;
+		return (y + 1) * W + x + 1;
+	}
+
+	cell(x, y) {
+		const cell = this.at(Math.floor(x), Math.floor(y));
+		if (cell < 0) return -1;
+		return this.gas.gas.type[cell] === AIR ? -1 : cell;
+	}
+
+	place(kind, cell) {
+		const { gas } = this;
+		if (cell < 0 || this.objects.has(cell)) return false;
+		if (kind === "wall") {
+			if (gas.type[cell] === SOLID || this.creatures.on(cell)) return false;
+			this.setType(cell, SOLID);
+			return true;
+		}
+		if (gas.fric[cell] >= gas.wall) gas.fric[cell] = 0;
+		this.setType(cell, kind === "tap" ? SOURCE : kind === "drain" ? SINK : 0);
+		this.objects.set(cell, { kind, ...this.recent[kind] });
+		this.selected = cell;
+		this.sync();
+		return true;
+	}
+
+	remove(cell) {
+		if (cell < 0) return false;
+		const object = this.objects.get(cell);
+		if (!object) {
+			if (this.gas.type[cell] !== SOLID) return false;
+			this.setType(cell, 0);
+			this.gas.markSolid();
+			return true;
+		}
+		this.objects.delete(cell);
+		this.setType(cell, 0);
+		if (this.selected === cell) this.selected = -1;
+		this.sync();
+		return true;
+	}
+
+	passable(cell) {
+		const { gas } = this, { type, fric, wall, W, N } = gas;
+		const x = cell % W, y = Math.floor(cell / W);
+		if (x < 1 || x > N || y < 1 || y > N) return false;
+		if (gas.gas.type[cell] === AIR) return false;
+		if (type[cell] === SOLID && !this.isDoor(cell)) return false;
+		if (fric[cell] >= wall && !this.isDoor(cell)) return false;
+		return gas.surfaces.fraction(cell) <= DEEP_WATER;
+	}
+
+	followDoors() {
+		for (let k = 0; k < this.doors.length; k++) {
+			const cell = this.doors[k][0];
+			this.setType(cell, this.doors[k][1].opened || this.creatures.on(cell) ? 0 : SOLID);
 		}
 		this.gas.markSolid();
 	}

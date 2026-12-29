@@ -63,7 +63,7 @@ class Particles {
 			tail[2 * k] = X - tx - 0.01; // never zero length, so still gas shows a dot
 			tail[2 * k + 1] = Y - ty;
 			const i = ((Y | 0) + 1) * W + (X | 0) + 1;
-			if (type[i] === SINK || solid[i] || (wet && !wet[i])) life[k] = 0; // swallowed, born in a wall, or above the water level
+			if (type[i] === SINK || solid[i] || (wet && !wet[i] && !g.combined)) life[k] = 0; // swallowed, born in a wall, or above the water level
 		}
 	}
 

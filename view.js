@@ -10,8 +10,8 @@ const MODES = {
 	ground: { label: "Ground", unit: "K" },
 };
 
-const modeLabel = (mode, liquid = false) => liquid && MODES[mode].liquidLabel ? MODES[mode].liquidLabel : MODES[mode].label;
-const modeUnit = (mode, liquid = false) => liquid && MODES[mode].liquidUnit ? MODES[mode].liquidUnit : MODES[mode].unit;
+const modeLabel = (mode, liquid = false, combined = false) => combined && mode === "pressure" ? "Pressure" : liquid && MODES[mode].liquidLabel ? MODES[mode].liquidLabel : MODES[mode].label;
+const modeUnit = (mode, liquid = false, combined = false) => combined && mode === "pressure" ? "kPa / arb." : liquid && MODES[mode].liquidUnit ? MODES[mode].liquidUnit : MODES[mode].unit;
 
 // ---- colour tables: value -> packed RGBA, built once ----
 
@@ -127,7 +127,7 @@ function paintField(mode, g, range, px, seen) {
 }
 
 function paintLinear(g, a, scale, r, lut, px, only, seen) {
-	const { N, W, type, solid, wet } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
+	const { N, W, type, solid, wet, combined } = g, n = g.n, top = LEVELS - 1, k = top / (r.hi - r.lo), lo = r.lo;
 	const wv = waterPainter(g), fillArr = wv ? g.fillSurface.fill : null;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
@@ -136,13 +136,13 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 				px[o++] = WALL_COLOR;
 				continue;
 			}
-			if (wet && !wet[i] && !solid[i]) {
+			if (wet && !wet[i] && !solid[i] && !combined) {
 				px[o++] = AIR_COLOR;
 				continue;
 			}
 			const v = a[i] * scale, t = (v - lo) * k;
 			const color = lut[t > 0 ? (t < top ? t | 0 : top) : 0];
-			if (fillArr) {
+			if (fillArr && wet[i]) {
 				const x = i - y * W - 1;
 				if (g.fillSurface.detached[i]) wv.collect(i);
 				px[o++] = wv.surfacePixel(color, fillArr[i], y - 1, x);
@@ -157,7 +157,7 @@ function paintLinear(g, a, scale, r, lut, px, only, seen) {
 }
 
 function paintSpeed(g, hi, px, seen) {
-	const { N, W, u, v, solid, wet } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
+	const { N, W, u, v, solid, wet, combined } = g, n = g.n, lut = TABLES.speed, top = LEVELS - 1, k = (0.5 * top) / hi;
 	const wv = waterPainter(g), fillArr = wv ? g.fillSurface.fill : null;
 	let min = Infinity, max = -Infinity;
 	for (let y = 1, o = 0; y <= N; y++)
@@ -166,12 +166,12 @@ function paintSpeed(g, hi, px, seen) {
 				px[o++] = WALL_COLOR;
 				continue;
 			}
-			if (wet && !wet[i]) {
+			if (wet && !wet[i] && !combined) {
 				px[o++] = AIR_COLOR;
 				continue;
 			}
 			let a = u[i] + u[i - 1], b = v[i] + v[i - W];
-			if (fillArr && fillArr[i] <= 0.5) {
+			if (fillArr && wet[i] && fillArr[i] <= 0.5) {
 				// Thin surface cell: its own horizontal faces are openness-scaled toward zero, so its
 				// stored velocity points only vertically and flips with heave; the layer rides on
 				// the bulk surface below, so paint that velocity instead.
@@ -182,7 +182,7 @@ function paintSpeed(g, hi, px, seen) {
 			}
 			const s = Math.sqrt(a * a + b * b), t = k * s;
 			const color = lut[t < top ? t | 0 : top];
-			if (fillArr) {
+			if (fillArr && wet[i]) {
 				const x = i - y * W - 1;
 				if (g.fillSurface.detached[i]) wv.collect(i);
 				px[o++] = wv.surfacePixel(color, fillArr[i], y - 1, x);
@@ -198,7 +198,7 @@ function paintSpeed(g, hi, px, seen) {
 
 /** Hue is the heading: 0 = right, 90 = up, 180 = left, 270 = down. Below 5% of top speed it fades to black. */
 function paintDirection(g, hi, px) {
-	const { N, W, u, v, solid, wet } = g, lut = TABLES.direction;
+	const { N, W, u, v, solid, wet, combined } = g, lut = TABLES.direction;
 	const wv = waterPainter(g), fillArr = wv ? g.fillSurface.fill : null;
 	const turn = HUES / (2 * Math.PI), top = SHADES - 1, k = (0.5 * top) / (0.05 * hi);
 	for (let y = 1, o = 0; y <= N; y++)
@@ -207,12 +207,12 @@ function paintDirection(g, hi, px) {
 				px[o++] = WALL_COLOR;
 				continue;
 			}
-			if (wet && !wet[i]) {
+			if (wet && !wet[i] && !combined) {
 				px[o++] = AIR_COLOR;
 				continue;
 			}
 			let a = u[i] + u[i - 1], b = v[i] + v[i - W];
-			if (fillArr && fillArr[i] <= 0.5) { // thin cells paint the bulk velocity below (paintSpeed)
+			if (fillArr && wet[i] && fillArr[i] <= 0.5) { // thin cells paint the bulk velocity below (paintSpeed)
 				for (let j = i + W, yy = y + 1; yy <= N; j += W, yy++) {
 					if (solid[j]) break;
 					if (fillArr[j] > 0.5) { a = u[j] + u[j - 1]; b = v[j] + v[j - W]; break; }
@@ -221,7 +221,7 @@ function paintDirection(g, hi, px) {
 			const s = k * Math.sqrt(a * a + b * b);
 			const hue = Math.round(Math.atan2(-b, a) * turn) & (HUES - 1);
 			const color = lut[(s < top ? s | 0 : top) * HUES + hue];
-			if (fillArr) {
+			if (fillArr && wet[i]) {
 				const x = i - y * W - 1;
 				if (g.fillSurface.detached[i]) wv.collect(i);
 				px[o++] = wv.surfacePixel(color, fillArr[i], y - 1, x);

@@ -973,7 +973,7 @@ class Water {
 		this.markSolid();
 		const { T, solid } = this;
 		this.brush(x, y, (i, w) => {
-			if (solid[i]) return;
+			if (solid[i] || (this.par.surface && !this.wet[i])) return;
 			const t = Math.max(T_MIN, T[i] + dT * w);
 			T[i] = t;
 			this.tMin = Math.min(this.tMin, t);

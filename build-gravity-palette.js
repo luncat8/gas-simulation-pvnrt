@@ -21,6 +21,18 @@ const LIQUID_TOOLS = {
 	creature: { label: "Creature", color: "#e6c53c", hint: "Left: place a creature. It walks with its right hand on the wall and will not step into deep water. Right: remove." },
 };
 
+const COMBINED_TOOLS = {
+	wall: GAS_TOOLS.wall,
+	door: GAS_TOOLS.door,
+	heater: GAS_TOOLS.heater,
+	blower: GAS_TOOLS.blower,
+	tap: LIQUID_TOOLS.tap,
+	drain: LIQUID_TOOLS.drain,
+	water: LIQUID_TOOLS.water,
+	creature: LIQUID_TOOLS.creature,
+	roof: GAS_TOOLS.roof,
+};
+
 const GAS_SETTINGS = {
 	heater: [
 		{ key: "target", label: "Desired", min: 200, max: 400, step: 5, unit: "K", title: "The heater heats or cools the air in its cell towards this temperature" },
@@ -53,11 +65,11 @@ class GravityBuilder {
 	}
 
 	get brush() {
-		return (run.mode === "gas" && this.name === "roof") ? "roof" : "build";
+		return (run.mode !== "liquid" && this.name === "roof") ? "roof" : "build";
 	}
 
 	get tool() {
-		const tools = run.mode === "gas" ? GAS_TOOLS : LIQUID_TOOLS;
+		const tools = run.mode === "gas" ? GAS_TOOLS : run.mode === "liquid" ? LIQUID_TOOLS : COMBINED_TOOLS;
 		const t = tools[this.name];
 		return { hint: t ? t.hint : "", actions: this.name === "roof" ? ["Roof", "Open"] : ["Place", "Remove"] };
 	}
@@ -76,30 +88,18 @@ class GravityBuilder {
 		const { house, name } = this, cell = house.cell(x, y);
 		this.x = Math.floor(x);
 		this.y = Math.floor(y);
-		if (run.mode === "gas") this._pressGas(cell, place);
-		else this._pressLiquid(cell, place);
+		this._pressBuild(cell, place);
 		this.finish();
 	}
 
-	/** Gas-mode press: wall drag, roof drag, or place an object. */
-	_pressGas(cell, place) {
+	/** Wall or water drag, roof drag, or a single object, according to the active tool. */
+	_pressBuild(cell, place) {
 		const { house, name } = this;
-		this.stroke = !place ? "remove" : name === "wall" ? "wall" : name === "roof" ? "roof" : null;
+		const stroke = !place ? "remove" : name === "wall" ? "wall" : name === "water" && run.mode !== "gas" ? "water" : name === "roof" && run.mode !== "liquid" ? "roof" : null;
+		this.stroke = stroke;
 		this.sign = place ? 1 : -1;
 		if (place && house.objects.has(cell)) house.selected = cell;
-		else if (this.stroke) this.visit(cell);
-		else if (name === "creature") {
-			if (cell >= 0 && house.passable(cell)) house.creatures.add(cell);
-		} else house.place(name, cell);
-	}
-
-	/** Liquid-mode press: wall drag, water brush, or place an object. */
-	_pressLiquid(cell, place) {
-		const { house, name } = this;
-		this.stroke = !place ? "remove" : name === "wall" ? "wall" : name === "water" ? "water" : null;
-		this.sign = place ? 1 : -1;
-		if (place && house.objects.has(cell)) house.selected = cell;
-		else if (this.stroke) this.visit(cell);
+		else if (stroke) this.visit(cell);
 		else if (name === "creature") {
 			if (cell >= 0 && house.passable(cell)) house.creatures.add(cell);
 		} else house.place(name, cell);
@@ -175,8 +175,8 @@ function setupPalette(house, builder) {
 	const oldRemove = $("object-remove");
 	if (oldRemove) oldRemove.remove();
 
-	const isGas = run.mode === "gas";
-	const tools = isGas ? GAS_TOOLS : LIQUID_TOOLS;
+	const gasDevices = run.mode !== "liquid";
+	const tools = run.mode === "gas" ? GAS_TOOLS : run.mode === "liquid" ? LIQUID_TOOLS : COMBINED_TOOLS;
 
 	// Build tool buttons
 	const toolBtns = Object.keys(tools).map((name) => {
@@ -202,9 +202,9 @@ function setupPalette(house, builder) {
 	removeBtn.id = "object-remove";
 	box.append(removeBtn);
 
-	// Mode-specific settings rows
+	// Settings shared by the combined palette, without duplicating the gas and liquid controls.
 	const settingRows = []; // { kind?, key?, row, input, value }
-	if (isGas) {
+	if (gasDevices) {
 		for (const kind of ["heater", "blower"]) {
 			for (const s of GAS_SETTINGS[kind] || []) {
 				const { row, input, value } = makeSlider(s.label, s.title);
@@ -214,7 +214,8 @@ function setupPalette(house, builder) {
 				settingRows.push({ kind, key: s.key, unit: s.unit, row, input, value });
 			}
 		}
-	} else {
+	}
+	if (run.mode !== "gas") {
 		const rate = makeSlider("Tap/drain rate", "How fast each tap adds and each drain removes, in cell volumes per second. Every tap and drain shares this one rate");
 		Object.assign(rate.input, { min: 0, max: 32, step: 0.5 });
 		rate.input.addEventListener("input", () => run.set({ sinkSource: rate.input.valueAsNumber }));
@@ -232,11 +233,11 @@ function setupPalette(house, builder) {
 	}
 
 	// Update header labels
-	if (houseTitle) setText(houseTitle, isGas ? "House" : "Water");
-	if (none) none.textContent = isGas
+	if (houseTitle) setText(houseTitle, run.mode === "gas" ? "House" : run.mode === "liquid" ? "Water" : "Air + water");
+	if (none) none.textContent = run.mode === "gas"
 		? "Click a door, heater or blower to see its settings."
-		: "Click a door, tap or drain to see its settings.";
-	if (houseUsed) houseUsed.parentElement.hidden = !isGas;
+		: run.mode === "liquid" ? "Click a door, tap or drain to see its settings." : "Click a fitting to see its settings.";
+	if (houseUsed) houseUsed.parentElement.hidden = !gasDevices;
 
 	const show = () => {
 		const object = house.objects.get(house.selected), kind = object ? object.kind : null;
@@ -248,30 +249,25 @@ function setupPalette(house, builder) {
 		if (kind) setText(title, (tools[kind] || { label: kind }).label);
 		if (kind === "door") opened.checked = object.opened;
 
-		if (isGas) {
-			// Show heater/blower settings only when one is selected
-			for (const s of settingRows) {
+		for (const s of settingRows) {
+			if (s.key) {
 				s.row.hidden = kind !== s.kind;
 				if (kind === s.kind && object) {
 					s.input.value = String(object[s.key] ?? 0);
 					setText(s.value, `${object[s.key] ?? 0}${s.unit || ""}`);
 				}
-			}
-			if (house.power) setText(houseUsed, watts(house.power.total));
-			if (kind && house.power) setText(used, watts(house.power.at(house.selected)));
-		} else {
-			for (const s of settingRows) {
-				if (s.kind === "_rate") {
-					const sinkSource = run.gas.par.sinkSource ?? 0;
-					if (Math.abs(s.input.valueAsNumber - sinkSource) > 0.01) s.input.value = String(sinkSource);
-					setText(s.value, `${sinkSource} cell vol/s`);
-				} else if (s.kind === "_radius") {
-					s.row.hidden = builder.name !== "water";
-					s.input.value = String(builder.radius);
-					setText(s.value, `${builder.radius} cells`);
-				}
+			} else if (s.kind === "_rate") {
+				const sinkSource = run.gas.par.sinkSource ?? 0;
+				if (Math.abs(s.input.valueAsNumber - sinkSource) > 0.01) s.input.value = String(sinkSource);
+				setText(s.value, `${sinkSource} cell vol/s`);
+			} else if (s.kind === "_radius") {
+				s.row.hidden = builder.name !== "water";
+				s.input.value = String(builder.radius);
+				setText(s.value, `${builder.radius} cells`);
 			}
 		}
+		if (house.power) setText(houseUsed, watts(house.power.total));
+		if (kind && house.power) setText(used, watts(house.power.at(house.selected)));
 	};
 
 	show();

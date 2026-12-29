@@ -74,7 +74,7 @@ class Run {
 
 	/** (Re)build a scene. The pinned cell stays unless the scene changes. */
 	load(scene, N) {
-		const profile = this.mode === "liquid" ? this.scenes[scene].profile || "full" : null;
+		const profile = this.mode === "liquid" || this.mode === "combined" ? this.scenes[scene].profile || "full" : null;
 		const profileChanged = profile !== null && this.gas.profile !== profile;
 		if (this.gas.N !== N || profileChanged) this.gas = new this.Solver(N, { ...this.defaults });
 		this.pinning = false;

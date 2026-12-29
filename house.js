@@ -18,6 +18,7 @@ class House {
 	doors = []; // [cell, object], for the pass per tick
 	selected = -1;
 	recent = {}; // settings last used, by kind
+	fittings = FITTINGS;
 
 	constructor(gas) {
 		this.gas = gas;
@@ -29,12 +30,12 @@ class House {
 	load({ house: { walls = [], objects = [], creatures = [], roofs = [] } }) {
 		this.objects.clear();
 		this.creatures.clear();
-		for (const kind in FITTINGS) this.recent[kind] = { ...FITTINGS[kind] };
+		for (const kind in this.fittings) this.recent[kind] = { ...this.fittings[kind] };
 		for (const line of walls) trace(...line, (x, y) => this.place("wall", this.cell(x, y)));
-		for (const [kind, x, y, settings] of objects) this.objects.set(this.cell(x, y), { kind, ...FITTINGS[kind], ...settings });
-		for (const [cell, { kind }] of this.objects) if (kind !== "door") this.gas.type[cell] = 0;
+		for (const [kind, x, y, settings] of objects) this.objects.set(this.cell(x, y), { kind, ...this.fittings[kind], ...settings });
 		for (const [x, y, facing] of creatures) this.creatures.add(this.cell(x, y), facing);
-		for (const area of roofs) this.gas.cover(...area, true);
+		const s = this.gas.N / 64;
+		for (const [x0, y0, x1, y1] of roofs) this.gas.cover(x0 * s, y0 * s, x1 * s, y1 * s, true);
 		this.selected = -1;
 		this.sync();
 	}

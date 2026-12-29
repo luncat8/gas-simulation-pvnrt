@@ -173,3 +173,78 @@ function loadGasHouseScene(g, id, scenes = GAS_HOUSE_SCENES, userPar) {
 	rememberSceneParameters(g, explicit, DEFAULTS);
 	return setup;
 }
+
+const COMBINED_HOUSE_SCENES = {
+	pool: {
+		label: "Pool",
+		profile: "fill",
+		build(g) {
+			const s = g.N / 64;
+			return {
+				start: { P: P0, T: T0 },
+				par: { surface: "fill", gravity: true, gForce: 0.5, buoyancy: 2, depletion: 0, sinkSource: 0, soak: 0, conduct: 30, sky: false, heatExchange: 2 },
+				house: {
+					walls: [[4, 18, 59, 18], [4, 18, 4, 61], [59, 18, 59, 61], [4, 60, 59, 60], [4, 61, 59, 61]],
+					objects: [["heater", 20, 42, { target: 400 }], ["blower", 45, 34, { angle: 270, speed: 8 }]],
+					creatures: [],
+					roofs: [[4, 18, 59, 18]],
+				},
+				levels: [[30, 46]],
+			};
+		},
+	},
+	waterfall: {
+		label: "Waterfall",
+		profile: "fill",
+		build(g) {
+			const s = g.N / 64;
+			return {
+				start: { P: P0, T: T0 },
+				par: { surface: "fill", gravity: true, gForce: 0.5, buoyancy: 2, depletion: 0, sinkSource: 0, soak: 0, conduct: 30, sky: false, heatExchange: 2 },
+				house: {
+					walls: [[4, 18, 4, 61], [59, 18, 59, 61], [4, 18, 59, 18], [4, 38, 13, 38], [16, 38, 59, 38], [4, 60, 59, 60], [4, 61, 59, 61]],
+					objects: [["door", 59, 54, { opened: true }], ["heater", 45, 25, { target: 280 }]],
+					creatures: [],
+					roofs: [[4, 18, 59, 18]],
+				},
+				levels: [[30, 28]],
+				seals: [[13, 38, 16, 38]],
+			};
+		},
+	},
+	empty_combined: {
+		label: "Empty plot",
+		profile: "fill",
+		build(g) {
+			const s = g.N / 64;
+			return {
+				start: { P: P0, T: T0 },
+				par: { surface: "fill", gravity: true, gForce: 3 * s, depletion: 0, sinkSource: 0, soak: 0.2, conduct: 3, sky: false, heatExchange: 2 },
+				house: {
+					walls: [[4, 44, 4, 61], [59, 44, 59, 61], [4, 60, 59, 60], [4, 61, 59, 61]],
+					objects: [],
+					creatures: [],
+					roofs: [],
+				},
+				levels: [],
+			};
+		},
+	},
+};
+
+/** Load a combined section: gas and water start together, then the actor places the shared building and water level. */
+function loadCombinedHouseScene(g, id, scenes = COMBINED_HOUSE_SCENES, userPar) {
+	const scene = scenes[id];
+	const explicit = sceneUserParameters(g, COMBINED_DEFAULTS, userPar, ["surface"]);
+	g.setPar({ ...COMBINED_DEFAULTS, ...explicit, surface: "fill" });
+	g.reset();
+	g.fillSurface.fill.fill(0);
+	g.fillSurface.labelsDirty = true;
+	const setup = scene.build(g);
+	setup.gas = g;
+	Object.assign(g.par, setup.par);
+	g.setSurfaceMode();
+	g.markSolid();
+	rememberSceneParameters(g, explicit, COMBINED_DEFAULTS, ["surface"]);
+	return setup;
+}

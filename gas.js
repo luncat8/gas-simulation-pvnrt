@@ -86,6 +86,8 @@ class Gas {
 		this.roof = new Uint8Array(this.W * this.W); // 1 = no sun and no night sky, whatever the type below
 		this.type = new Uint8Array(this.W * this.W); // 0 | SOURCE | SINK | SOLID | AIR
 		this.solid = new Uint8Array(this.W * this.W);
+		this.block = new Uint8Array(this.W * this.W); // solid walls plus the water boundary in combined mode
+		this.surfaceFill = null;
 		this.drained = f(); // mol each sink cell has swallowed; whoever reads it zeroes it
 		this.drainedU = f(); // and the heat that came with it, so drainedU/drained is its temperature
 		this.devices = new Devices(this);
@@ -141,6 +143,8 @@ class Gas {
 	markSolid() {
 		const { solid, type, fric, wall } = this;
 		for (let i = 0; i < solid.length; i++) solid[i] = type[i] === SOLID || fric[i] >= wall ? 1 : 0;
+		const fill = this.surfaceFill;
+		for (let i = 0; i < solid.length; i++) this.block[i] = solid[i] || (fill && fill[i] > 0) ? 1 : 0;
 	}
 
 	/** Advance one tick. Allocates nothing. */
@@ -183,7 +187,8 @@ class Gas {
 	// for ground and air together, so the ground takes 1 + 1 / GROUND times as much and passes the rest on.
 	// Loss and exchange are implicit: no temperature, no amount of gas and no length of a day can make them overshoot.
 	warmGround() {
-		const { N, W, par, n, U, T, ground, held, roof, type } = this, time = this.sub * this.dt;
+		const { N, W, par, n, U, T, ground, held, roof, type, block } = this, time = this.sub * this.dt;
+		const fill = this.surfaceFill;
 		if (par.sky) this.phase = (this.phase + time / par.day) % 1;
 		const both = par.sky ? (1 + 1 / GROUND) * time : 0;
 		const open = both * this.daylight, loss = (both * par.cool) / (par.day * T0 ** 4);
@@ -191,6 +196,7 @@ class Gas {
 		let lo = Infinity, hi = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
+				if (fill && fill[i] > 0) continue;
 				const m = n[i], k = type[i], give = held[i] ? 0 : share;
 				let g = ground[i];
 				if (give && !roof[i]) {
@@ -205,7 +211,7 @@ class Gas {
 					T[i] = U[i] / m;
 				}
 				ground[i] = g;
-				if (k === SOLID) continue;
+				if (block[i]) continue;
 				if (g < lo) lo = g;
 				if (g > hi) hi = g;
 			}
@@ -218,15 +224,15 @@ class Gas {
 
 	// Pass 1: volume fraction leaving each cell. Sources and outdoor air are reservoirs.
 	outflow() {
-		const { N, W, u, v, out, type, solid, dt } = this;
+		const { N, W, u, v, out, type, solid: block, dt } = this;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (solid[i] || type[i] === SOURCE || type[i] === AIR) {
+				if (block[i] || type[i] === SOURCE || type[i] === AIR) {
 					out[i] = 0;
 					continue;
 				}
-				const r = i === e - 1 || solid[i + 1] ? 0 : u[i], l = i === e - N || solid[i - 1] ? 0 : u[i - 1];
-				const b = y === N || solid[i + W] ? 0 : v[i], t = y === 1 || solid[i - W] ? 0 : v[i - W];
+				const r = i === e - 1 || block[i + 1] ? 0 : u[i], l = i === e - N || block[i - 1] ? 0 : u[i - 1];
+				const b = y === N || block[i + W] ? 0 : v[i], t = y === 1 || block[i - W] ? 0 : v[i - W];
 				out[i] = dt * (((r > 0 ? r : 0) - (l < 0 ? l : 0)) + ((b > 0 ? b : 0) - (t < 0 ? t : 0)));
 			}
 	}
@@ -235,7 +241,7 @@ class Gas {
 	// The upstream cell pays, so what leaves one cell enters the next and nothing is lost. Second order
 	// (van Leer limiter) to keep temperature fronts sharp; at least 10% stays, so n cannot go negative.
 	flux(vel, f, g, s) {
-		const { N, W, n, T, out, solid, par, dt } = this;
+		const { N, W, n, T, out, solid, block, par, dt } = this;
 		const cond = Math.max(0, Math.min(par.conduct, 0.2 / dt)) * dt, wallCond = WALL_CONDUCTION * dt;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
@@ -244,9 +250,9 @@ class Gas {
 					f[i] = g[i] = 0;
 					continue;
 				}
-				if (solid[i] || solid[j]) {
+				if (block[i] || block[j]) {
 					f[i] = 0;
-					g[i] = wallCond * (n[i] < n[j] ? n[i] : n[j]) * (T[i] - T[j]);
+					g[i] = solid[i] || solid[j] ? wallCond * (n[i] < n[j] ? n[i] : n[j]) * (T[i] - T[j]) : 0;
 					continue;
 				}
 				const a = vel[i], fwd = a >= 0;
@@ -266,7 +272,8 @@ class Gas {
 	// Pass 3: apply fluxes, depletion, sources and sinks. T = U/n is the mass-weighted mix.
 	// Walls take part in all of it but are left out of the statistics.
 	cells() {
-		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, solid, type, drained, drainedU, par, dt } = this;
+		const { N, W, n, U, T, p, u, v, fx, fy, gx, gy, solid, block, type, drained, drainedU, par, dt } = this;
+		const fill = this.surfaceFill;
 		const keep = Math.exp(-par.depletion * dt);
 		const srcU = par.srcP / R, damp = par.momentum ? BULK / dt : 0; // no inertia, no waves to damp
 		const srcN = Math.fround(srcU / par.srcT); // as stored, or the mass balance would slowly drift
@@ -277,6 +284,14 @@ class Gas {
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				let m = n[i] - ((fx[i] - fx[i - 1]) + (fy[i] - fy[i - W]));
 				let h = U[i] - ((gx[i] - gx[i - 1]) + (gy[i] - gy[i - W]));
+				if (fill && fill[i] > 0) {
+					n[i] = m;
+					U[i] = h;
+					T[i] = m > 0 ? h / m : 0;
+					p[i] = R * h;
+					mass += m;
+					continue;
+				}
 				const k = type[i], ur = u[i], ul = u[i - 1], vb = v[i], vt = v[i - W];
 				let stress = 0;
 				if (k === 0) {
@@ -287,7 +302,7 @@ class Gas {
 					if (h < m * T_MIN) h = m * T_MIN;
 					if (m < EMPTY) m = h = 0;
 					stress = m * damp * ((ur - ul) + (vb - vt));
-					if (!solid[i]) {
+					if (!block[i]) {
 						const P = R * h;
 						if (P < pLo) pLo = P;
 						if (P > pHi) pHi = P;
@@ -322,7 +337,7 @@ class Gas {
 				p[i] = R * h - stress;
 				mass += m;
 				if (t > hot) hot = t;
-				if (m > OCCUPIED && !solid[i]) {
+				if (m > OCCUPIED && !block[i]) {
 					if (t < tLo) tLo = t;
 					if (t > tHi) tHi = t;
 					const a = ur + ul, b = vb + vt, w = a * a + b * b;
@@ -357,7 +372,7 @@ class Gas {
 	// axis: `gForce` scales it, and `buoyancy` scales the thermal deviation around tMean (1 = natural
 	// ideal gas, 0 = cancels thermal buoyancy while keeping hydrostatic pressure).
 	velocity(a, c, next, s, t) {
-		const { N, W, n, U, p, fric, solid, par, dt } = this;
+		const { N, W, n, U, p, fric, block, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, half = 0.5 * dt, ib = 1 / (BOOST * BOOST);
 		const base = s === W && par.gravity ? ((BUOYANCY * 64) / N) * (par.gForce ?? 1) : 0;
@@ -366,7 +381,7 @@ class Gas {
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
-				if (solid[i] || solid[j]) {
+				if (block[i] || block[j]) {
 					next[i] = 0;
 					continue;
 				}
@@ -374,7 +389,7 @@ class Gas {
 				const c0 = c[i], c1 = c[j], c2 = c[i - t], c3 = c[j - t];
 				const cr = 0.25 * ((c0 + c1) + (c2 + c3)), v2 = a0 * a0 + cr * cr;
 
-				const lo = solid[i - t] | solid[j - t], hi = solid[i + t] | solid[j + t];
+				const lo = block[i - t] | block[j - t], hi = block[i + t] | block[j + t];
 				const p0 = p[i] - p[j], n0 = n[i] + n[j];
 				const push = mid * p0 + ISO * ((lo ? p0 : p[i - t] - p[j - t]) + (hi ? p0 : p[i + t] - p[j + t]));
 				const inertia = mid * n0 + ISO * ((lo ? n0 : n[i - t] + n[j - t]) + (hi ? n0 : n[i + t] + n[j + t]));
@@ -401,7 +416,7 @@ class Gas {
 	// The body force enters as the push it is worth, 0.5 * inertia * body, the inverse of the momentum
 	// pass gain, so both passes share one hydrostatic balance and a settled box never jolts on a switch.
 	seep(next, s, t) {
-		const { N, W, n, U, p, fric, solid, par, dt } = this;
+		const { N, W, n, U, p, fric, block, par, dt } = this;
 		const kf = par.fricOn ? 0.5 * par.fricRate : 0;
 		const mid = 1 - 2 * ISO, least = dt / SPREAD_MAX;
 		const base = s === W && par.gravity ? ((BUOYANCY * 64) / N) * (par.gForce ?? 1) : 0;
@@ -410,11 +425,11 @@ class Gas {
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				const j = i + s;
-				if (solid[i] || solid[j]) {
+				if (block[i] || block[j]) {
 					next[i] = 0;
 					continue;
 				}
-				const lo = solid[i - t] | solid[j - t], hi = solid[i + t] | solid[j + t];
+				const lo = block[i - t] | block[j - t], hi = block[i + t] | block[j + t];
 				const p0 = p[i] - p[j], n0 = n[i] + n[j], sum = p[i] + p[j];
 				const push = mid * p0 + ISO * ((lo ? p0 : p[i - t] - p[j - t]) + (hi ? p0 : p[i + t] - p[j + t]));
 				const inertia = mid * n0 + ISO * ((lo ? n0 : n[i - t] + n[j - t]) + (hi ? n0 : n[i + t] + n[j + t]));
@@ -492,8 +507,9 @@ class Gas {
 	heatBrush(x, y, dT) {
 		this.markSolid();
 		const { n, T, U, solid, type } = this;
+		const fill = this.surfaceFill;
 		this.brush(x, y, (i, w) => {
-			if (n[i] <= 0 || solid[i] || type[i] === AIR) return;
+			if (n[i] <= 0 || solid[i] || type[i] === AIR || (fill && fill[i] > 0)) return;
 			const t = Math.max(T_MIN, T[i] + dT * w);
 			T[i] = t;
 			U[i] = n[i] * t;

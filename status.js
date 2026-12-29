@@ -26,17 +26,19 @@ function probeCell() {
 	};
 }
 
+const airError = (g) => Math.abs(g.mass - (g.mass0 + g.massIn - g.massOut)) / Math.max(g.mass0, g.massIn);
+
 function setupStatus() {
 	const probeEl = $("status-probe");
 	const massEl = $("status-mass");
 
 	const update = () => {
-		const g = run.gas, c = probeCell(), liquid = Boolean(g.liquid);
+		const g = run.gas, c = probeCell(), liquid = Boolean(g.liquid), combined = Boolean(g.combined), gasCell = !liquid || (combined && c.air);
 		if (c) {
 			const kind = (c.wall ? ", wall" : "") + (c.object ? `, ${c.object}` : "") + (c.type === SOURCE ? ", source" : c.type === SINK ? ", sink" : c.type === AIR ? ", outdoor air" : "") + (c.roof ? ", roof" : "");
-			if (liquid && c.air) {
+			if (liquid && c.air && !combined) {
 				setText(probeEl, `Cell ${c.x}, ${c.y}${kind}: air above the water level`);
-			} else if (liquid) {
+			} else if (liquid && !gasCell) {
 				const part = c.submerged < 1 ? `, ${Math.round(100 * c.submerged)}% under the surface` : "";
 				setText(
 					probeEl,
@@ -53,7 +55,13 @@ function setupStatus() {
 		} else {
 			setText(probeEl, "Point at a view to read a cell.");
 		}
-		if (liquid) {
+		if (combined) {
+			setText(
+				massEl,
+				`${g.time.toFixed(1)} s simulated, ${g.volume.toFixed(1)} cell volumes water, ${g.gas.mass.toFixed(1)} mol air ` +
+				`(water in ${g.sourceCurrent.toFixed(2)}/s, out ${g.sinkCurrent.toFixed(2)}/s; air balance error ${airError(g.gas).toExponential(0)})`,
+			);
+		} else if (liquid) {
 			setText(
 				massEl,
 				`${g.time.toFixed(1)} s simulated, ${g.volume.toFixed(1)} cell volumes in the box ` +

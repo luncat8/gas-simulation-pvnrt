@@ -6,15 +6,18 @@ const $ = (id) => document.getElementById(id);
 const run = new Run({
 	gas: { label: "Gas", Solver: Gas, scenes: GAS_HOUSE_SCENES, defaults: DEFAULTS, first: "rooms", load: loadGasHouseScene },
 	liquid: { label: "Liquid", Solver: Water, scenes: WATER_HOUSE_SCENES, defaults: WATER_DEFAULTS, first: "cellar", load: loadWaterHouseScene },
+	combined: { label: "Combined", Solver: CombinedSolver, scenes: COMBINED_HOUSE_SCENES, defaults: COMBINED_DEFAULTS, first: "pool", load: loadCombinedHouseScene },
 }, "liquid");
 
-/** Swap the actor when the mode changes: House for gas, WaterHouseState for liquid. */
+/** Swap the actor when the mode changes: House for gas, WaterHouseState for liquid, CombinedHouseState for both. */
 function buildActor() {
 	let house;
 	if (run.mode === "gas") {
 		house = new House(run.gas);
-	} else {
+	} else if (run.mode === "liquid") {
 		house = new WaterHouseState(run.gas);
+	} else {
+		house = new CombinedHouseState(run.gas);
 	}
 	run.act(house);
 	return house;

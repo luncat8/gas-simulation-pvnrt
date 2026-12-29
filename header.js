@@ -13,10 +13,12 @@ const GRAVITY_TITLE = {
 const GFORCE_TITLE = {
 	gas: "Downward body force multiplier. Sets the hydrostatic pressure gradient and scale height",
 	liquid: "Downward acceleration in cells/s². Its uniform part becomes depth pressure; the temperature-dependent part drives convection. Friction remains the drag control with momentum off.",
+	combined: "Downward acceleration for air and water. Their pressure solvers remain independent at the free surface.",
 };
 const BUOYANCY_TITLE = {
 	gas: "Thermal buoyancy multiplier: how strongly temperature differences drive flow (hot rises, cold sinks). 1 is natural ideal gas; 0 disables buoyancy without removing hydrostatic pressure.",
 	liquid: "Thermal buoyancy gain: how strongly temperature differences drive flow (hot rises, cold sinks). 0 disables only this coupling, not gravity.",
+	combined: "Thermal buoyancy multiplier for air and water: hot fluid rises and cold fluid sinks.",
 };
 
 function setupHeader() {
@@ -63,14 +65,14 @@ function setupHeader() {
 		for (const { m, btn } of modeBtns) btn.setAttribute("aria-pressed", String(run.mode === m));
 		momentumCheck.checked = run.gas.par.momentum;
 		if (momentumRow) momentumRow.title = MOMENTUM_TITLE[run.mode] ?? "";
-		const surface = run.mode === "liquid" && run.gas.profile !== "full";
+		const surface = run.mode !== "gas" && run.gas.profile !== "full";
 		gravityCheck.checked = Boolean(run.gas.par.gravity);
 		gravityCheck.disabled = surface;
 		if (gravityRow) {
 			gravityRow.classList.toggle("is-disabled", surface);
 			gravityRow.title = surface ? "Free-surface scenes keep gravity on" : GRAVITY_TITLE[run.mode] ?? "";
 		}
-		if (skyRow) skyRow.hidden = Boolean(run.gas.liquid);
+		if (skyRow) skyRow.hidden = run.mode === "liquid";
 		const gForce = run.gas.par.gForce ?? run.defaults.gForce;
 		const buoyancy = run.gas.par.buoyancy ?? run.defaults.buoyancy;
 		gforceSlider.value = String(gForce);
@@ -79,7 +81,7 @@ function setupHeader() {
 		setText(buoyancyText, `×${buoyancy.toFixed(2)}`);
 		if (gforceRow) gforceRow.title = GFORCE_TITLE[run.mode] ?? "";
 		if (buoyancyRow) buoyancyRow.title = BUOYANCY_TITLE[run.mode] ?? "";
-		if (pressureRow) pressureRow.hidden = run.mode !== "liquid";
+		if (pressureRow) pressureRow.hidden = run.mode === "gas";
 		if (pressureSelect) pressureSelect.value = run.gas.par.pressure ?? "jacobi";
 	};
 
