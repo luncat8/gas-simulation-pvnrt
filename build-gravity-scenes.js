@@ -245,6 +245,7 @@ function loadCombinedHouseScene(g, id, scenes = COMBINED_HOUSE_SCENES, userPar) 
 	Object.assign(g.par, setup.par);
 	g.setSurfaceMode();
 	g.markSolid();
+	g.initializeGasSurface(P0, T0);
 	rememberSceneParameters(g, explicit, COMBINED_DEFAULTS, ["surface"]);
 	return setup;
 }

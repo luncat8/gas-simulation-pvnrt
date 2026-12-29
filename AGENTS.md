@@ -55,13 +55,13 @@ getObj().data().action()
 	main.js — owns boot/wiring and the solver modes table (gas|liquid). edit for load order, boot, modes.
 	devices.js — owns heaters and blowers, power limits and energy used. edit for device inputs, face sharing and energy accounting.
 	outdoors.js — owns the day and night switch, clock and outdoor sliders. edit for slider ranges and texts. The model behind them is in gas.js.
-	constants.js — owns the constants shared by both solvers (cell types, TICK, T0, T_MIN, WALL, drag, boost). edit for shared constants.
+	constants.js — owns the constants shared by both solvers (cell types, TICK, T0, T_MIN, WALL, drag, boost, FILL_EPS). edit for shared constants.
 	scene-maps.js — owns seeded noise, map helpers, scene-parameter state, the room and vertical-cell builders, the maze generator shared by both scene builders, and trace(), the wall-tracing helper. edit for noise params, map helpers, explicit scene settings, vertical strips, maze.
 	gas.js — owns the ideal-gas solver, ground (one temperature per cell, `held` = one-way exchange), day and night, brushes. edit for passes and gas constants.
 	water.js — owns the incompressible staggered-grid solver, liquid `full | level | fill` profile selection and active surface allocation, balanced source/depletion terms, brushes and ground exchange. edit for passes, profile wiring and water constants.
 	surface.js — owns the free water surface in "level" mode: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
-	water-fill.js — owns the free water surface in "fill" mode: per-cell fill transported by face velocities, wet-body labels, explicit source/sink/drain fill terms. edit for fill transport, eps, Dirichlet air boundary.
-	combined.js — owns the combined air+water solver facade, shared maps, water-first tick order and interface heat exchange. edit for coupling rate, composite view and combined defaults.
+	water-fill.js — owns the free water surface in "fill" mode: per-cell fill transported by face velocities, wet-body labels, explicit source/sink/drain fill terms. edit for fill transport, wet-body labels, Dirichlet air boundary.
+	combined.js — owns the combined air+water solver facade, shared maps, water-first tick order and interface heat/moving-surface gas coupling. edit for coupling rates, composite view and combined defaults.
 	scenes.js — owns gas defaults and the noise/flat/vertical/maze/house scenes. edit for gas scene parameters.
 	water-scenes.js — owns liquid defaults and all liquid scenes, including each scene's `full | level | fill` profile. edit for liquid scene parameters, profiles and route fixtures.
 	run.js — owns the running simulation of a page and its solver modes (the gas|liquid|combined switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.

@@ -1,9 +1,8 @@
 // owns: fractional free surface ("fill" mode): per-cell fill volume transported by face velocities, wet-body labels, source/sink/drain exchange
 // edit for: fill transport rule, eps threshold, wet-body labelling
 
-// Below FILL_EPS a cell is air: residue sloshing through the surface layer is not water yet, and wet
-// labels (rebuilt only when a crossing happens) are what the pressure correction and body pairing read.
-const FILL_EPS = 1e-3;
+// Below FILL_EPS (constants.js) a cell is air: residue sloshing through the surface layer is not water yet,
+// and wet labels (rebuilt only when a crossing happens) are what the pressure correction and body pairing read.
 // Fall speed of detached water. A droplet is not connected to the pressurised body, so nothing balances
 // its weight: it falls at its own terminal speed instead of the ~1.7 cells/s the openness scaling leaves.
 // A free fall of h cells under per-cell gravity g = GRAVITY * 64 / N reaches sqrt(2 g h) ~ sqrt(N), so the

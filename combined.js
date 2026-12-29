@@ -1,4 +1,4 @@
-// owns: the combined air/water solver, shared maps, surface no-slip boundary and heat exchange
+// owns: the combined air/water solver, shared maps, moving-surface gas coupling and heat exchange
 // edit for: combined tick order, coupling rate and composite solver fields
 
 const COMBINED_DEFAULTS = {
@@ -9,7 +9,7 @@ const COMBINED_DEFAULTS = {
 	heatExchange: 2, // 1/s, relaxation rate between an air cell and its adjoining water surface
 };
 
-/** Runs water first so gas reads the new free surface. Pressure remains decoupled in this version. */
+/** Runs water first, then conservatively displaces gas at the moving surface before the gas pressure solve. */
 class CombinedSolver {
 	combined = true;
 	liquid = true;
@@ -37,6 +37,8 @@ class CombinedSolver {
 		this.p = f();
 		this.u = f();
 		this.v = f();
+		this.previousFill = f(); // effective water fill at the previous gas-coupling pass
+		this.neighborCells = new Int32Array(4); // allocation-free neighbour scratch for interface transfers
 		this.gas = new Gas(N, par);
 		this.water = new Water(N, par);
 		// fric/ground/held/roof are shared geometry; solid is NOT: each domain computes its own solid map
@@ -48,6 +50,7 @@ class CombinedSolver {
 		this.water.settle(T0);
 		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.markSolid();
+		this.captureGasFill();
 	}
 
 	get type() {
@@ -155,6 +158,7 @@ class CombinedSolver {
 		this.water.reset();
 		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.markSolid();
+		this.captureGasFill();
 	}
 
 	settle(P = P0, T = T0) {
@@ -162,25 +166,138 @@ class CombinedSolver {
 		this.water.settle(T);
 		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.markSolid();
+		this.initializeGasSurface(P, T);
 	}
 
 	setSurfaceMode() {
 		this.water.setSurfaceMode("fill");
 		this.gas.surfaceFill = this.water.fillSurface.fill;
+		this.captureGasFill();
 	}
 
 	markSolid() {
+		// The gas boundary must be rebuilt from the new fill array, not from the previous scene's array.
+		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.water.markSolid();
 		this.gas.markSolid();
-		this.gas.surfaceFill = this.water.fillSurface.fill;
+		this.syncView();
+	}
+
+	/** Remember the effective fill after a scene edit, without mistaking the initial level for a flow. */
+	captureGasFill() {
+		const fill = this.water.fillSurface.fill, previous = this.previousFill;
+		for (let i = 0; i < fill.length; i++) {
+			const f = fill[i];
+			previous[i] = f > FILL_EPS ? Math.min(1, Math.max(0, f)) : 0;
+		}
+	}
+
+	/** Put the gas inventory on the current side of the interface. With P/T, also make a fresh uniform start. */
+	initializeGasSurface(P = null, T = null) {
+		const { gas, water, N, W } = this, fill = water.fillSurface.fill;
+		gas.surfaceFill = fill;
+		if (P !== null && T !== null) {
+			gas.n.fill(P / (R * T));
+			gas.U.fill(P / R);
+			gas.T.fill(T);
+			gas.p.fill(P);
+		}
+		// A wet cell has no gas in the combined display. In particular, do not leave a hidden reservoir
+		// under the initial water level which later appears as water recedes.
+		for (let i = 0; i < fill.length; i++) if (fill[i] > FILL_EPS) {
+			gas.n[i] = gas.U[i] = gas.T[i] = gas.p[i] = 0;
+		}
+		// Faces next to a newly blocked cell must not retain a velocity from the other side of the surface.
+		for (const a of [gas.u, gas.v, gas.u1, gas.v1, gas.fx, gas.fy, gas.gx, gas.gy, gas.out]) a.fill(0);
+		let mass = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + 1, e = i + N; i < e; i++) mass += gas.n[i];
+		gas.mass = gas.mass0 = mass;
+		gas.massIn = gas.massOut = 0;
+		this.captureGasFill();
 		this.syncView();
 	}
 
 	step() {
 		this.water.step(); // water.step already refreshes the water statistics
+		this.gas.surfaceFill = this.water.fillSurface.fill;
+		this.coupleGas();
 		this.gas.step();
 		this.exchangeHeat();
 		this.syncView();
+	}
+
+	/**
+	 * Couple the moving water boundary to the gas inventory. A rising fill displaces the gas in the
+	 * newly covered part of a cell into adjacent air; a receding fill lets air back in. Both moles and
+	 * heat are transferred, so this is not a pressure source and cannot create gas or energy. The gas
+	 * solver then equalizes the resulting pressure through its ordinary flux and velocity passes.
+	 *
+	 * This is deliberately a moving-boundary coupling, not a second two-phase pressure solve. Cells
+	 * below FILL_EPS are air in both solvers; larger wet cells remain a no-through gas boundary.
+	 */
+	coupleGas() {
+		const { gas, water, W, N } = this, { n, U } = gas, solid = water.solid;
+		const fill = water.fillSurface.fill, previous = this.previousFill, near = this.neighborCells;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				if (solid[i]) continue;
+				const raw = fill[i], f = raw > FILL_EPS ? Math.min(1, Math.max(0, raw)) : 0;
+				const oldVolume = 1 - previous[i], newVolume = 1 - f, change = oldVolume - newVolume;
+				if (change === 0) continue;
+				let count = 0;
+				if (x > 1) near[count++] = i - 1;
+				if (x < N) near[count++] = i + 1;
+				if (y > 1) near[count++] = i - W;
+				if (y < N) near[count++] = i + W;
+
+				if (change > 0 && oldVolume > 0) {
+					// Water gained volume: expel the corresponding fraction of this cell's gas.
+					let receivers = 0;
+					for (let k = 0; k < count; k++) {
+						const j = near[k];
+						if (!solid[j] && fill[j] <= FILL_EPS) receivers++;
+					}
+					if (!receivers) continue; // a trapped bubble keeps its gas until an air neighbour opens
+					const fraction = Math.min(1, change / oldVolume), amount = n[i] * fraction, heat = U[i] * fraction;
+					if (amount <= 0) continue;
+					n[i] -= amount;
+					U[i] -= heat;
+					for (let k = 0; k < count; k++) {
+						const j = near[k];
+						if (solid[j] || fill[j] > FILL_EPS) continue;
+						n[j] += amount / receivers;
+						U[j] += heat / receivers;
+					}
+				} else if (change < 0 && newVolume > 0) {
+					// Water lost volume: fill the newly available gas space from adjacent air. The
+					// target is the neighbours' mean density times the new dry volume, so a cell
+					// returning to dry does not create a second full reservoir of gas.
+					let donors = 0, sumN = 0;
+					for (let k = 0; k < count; k++) {
+						const j = near[k];
+						if (!solid[j] && fill[j] <= FILL_EPS && n[j] > 0) { donors++; sumN += n[j]; }
+					}
+					if (!donors || sumN <= 0) continue;
+					if (n[i] <= 0) { n[i] = 0; U[i] = 0; }
+					const target = (sumN / donors) * newVolume;
+					let wanted = target - n[i];
+					if (wanted <= 1e-12) continue;
+					for (let k = 0; k < count && wanted > 1e-12; k++) {
+						const j = near[k];
+						if (solid[j] || fill[j] > FILL_EPS || n[j] <= 0) continue;
+						const share = Math.min(n[j], (wanted * n[j]) / sumN);
+						if (share <= 0) continue;
+						const heat = Math.min(U[j], share * (U[j] / n[j]));
+						n[j] -= share;
+						U[j] -= heat;
+						n[i] += share;
+						U[i] += heat;
+						wanted -= share;
+					}
+				}
+			}
+		this.captureGasFill();
 	}
 
 	/** Pair each wet surface cell with a dry neighbour. The heat capacities make the exchange conservative. */
@@ -191,10 +308,10 @@ class CombinedSolver {
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
 				const f = fill[i];
-				if (solid[i] || f <= 0) continue;
-				let air = y > 1 && !solid[i - W] && fill[i - W] <= 0 ? i - W : 0;
-				if (!air && x > 1 && !solid[i - 1] && fill[i - 1] <= 0) air = i - 1;
-				if (!air && x < N && !solid[i + 1] && fill[i + 1] <= 0) air = i + 1;
+				if (solid[i] || f <= FILL_EPS) continue;
+				let air = y > 1 && !solid[i - W] && fill[i - W] <= FILL_EPS ? i - W : 0;
+				if (!air && x > 1 && !solid[i - 1] && fill[i - 1] <= FILL_EPS) air = i - 1;
+				if (!air && x < N && !solid[i + 1] && fill[i + 1] <= FILL_EPS) air = i + 1;
 				if (!air || gas.n[air] <= 0) continue;
 			const ca = gas.n[air], cw = f;
 			let heat = rate * ((ca * cw) / (ca + cw)) * (gas.T[air] - water.T[i]);
@@ -295,5 +412,6 @@ class CombinedSolver {
 	setLevel(cell, row) {
 		this.water.setLevel(cell, row);
 		this.markSolid();
+		this.initializeGasSurface();
 	}
 }

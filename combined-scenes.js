@@ -83,6 +83,7 @@ function loadCombinedScene(g, id, scenes = COMBINED_SCENES, userPar) {
 		g.par.fricRate = fricRate;
 		g.markSolid();
 	}
+	g.initializeGasSurface(P0, T0);
 	g.measureGround();
 	rememberSceneParameters(g, explicit, COMBINED_DEFAULTS, ["surface"]);
 	return setup;

@@ -144,7 +144,7 @@ class Gas {
 		const { solid, type, fric, wall } = this;
 		for (let i = 0; i < solid.length; i++) solid[i] = type[i] === SOLID || fric[i] >= wall ? 1 : 0;
 		const fill = this.surfaceFill;
-		for (let i = 0; i < solid.length; i++) this.block[i] = solid[i] || (fill && fill[i] > 0) ? 1 : 0;
+		for (let i = 0; i < solid.length; i++) this.block[i] = solid[i] || (fill && fill[i] > FILL_EPS) ? 1 : 0;
 	}
 
 	/** Advance one tick. Allocates nothing. */
@@ -196,7 +196,7 @@ class Gas {
 		let lo = Infinity, hi = 0;
 		for (let y = 1; y <= N; y++)
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
-				if (fill && fill[i] > 0) continue;
+				if (fill && fill[i] > FILL_EPS) continue;
 				const m = n[i], k = type[i], give = held[i] ? 0 : share;
 				let g = ground[i];
 				if (give && !roof[i]) {
@@ -284,7 +284,7 @@ class Gas {
 			for (let i = y * W + 1, e = i + N; i < e; i++) {
 				let m = n[i] - ((fx[i] - fx[i - 1]) + (fy[i] - fy[i - W]));
 				let h = U[i] - ((gx[i] - gx[i - 1]) + (gy[i] - gy[i - W]));
-				if (fill && fill[i] > 0) {
+				if (fill && fill[i] > FILL_EPS) {
 					n[i] = m;
 					U[i] = h;
 					T[i] = m > 0 ? h / m : 0;
@@ -509,7 +509,7 @@ class Gas {
 		const { n, T, U, solid, type } = this;
 		const fill = this.surfaceFill;
 		this.brush(x, y, (i, w) => {
-			if (n[i] <= 0 || solid[i] || type[i] === AIR || (fill && fill[i] > 0)) return;
+			if (n[i] <= 0 || solid[i] || type[i] === AIR || (fill && fill[i] > FILL_EPS)) return;
 			const t = Math.max(T_MIN, T[i] + dT * w);
 			T[i] = t;
 			U[i] = n[i] * t;

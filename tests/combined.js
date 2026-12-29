@@ -130,10 +130,54 @@ test("combined U-tank scene flows water into the right chamber and compresses th
 		}
 		return s;
 	};
+	const rightPressure = () => {
+		let sum = 0, count = 0;
+		for (let y = 1; y <= N; y++)
+			for (let i = y * W + rightCol + 1, e = y * W + N + 1; i < e; i++) {
+				if (g.water.solid[i] || g.gas.block[i]) continue;
+				sum += g.gas.p[i];
+				count++;
+			}
+		return count ? sum / count : 0;
+	};
 	assert.ok(countRight() < 1, "right chamber should start empty");
+	const initialRightPressure = rightPressure();
 	for (let k = 0; k < 900; k++) g.step();
 	assert.ok(countRight() > 1, `right chamber did not fill with water: ${countRight()}`);
 	assert.ok(finite(g.T, g.p, g.u, g.v, g.gas.n, g.gas.U, g.water.T), "utube produced non-finite state");
 	assert.ok(g.water.tMax < 500, `utube water temperature ran away: ${g.water.tMax}`);
-	assert.ok(g.gas.pMax > g.gas.pMin, "utube air pressure did not change");
+	assert.ok(rightPressure() > initialRightPressure + 1, `trapped right-chamber air did not compress: ${initialRightPressure} -> ${rightPressure()}`);
+});
+
+test("combined water source displaces trapped air and raises its pressure without creating gas", () => {
+	const { P0, SOURCE, SOLID } = api;
+	const N = 32, W = N + 2;
+	const g = new CombinedSolver(N, {
+		...COMBINED_DEFAULTS,
+		surface: "fill", gravity: false, gForce: 0, buoyancy: 0,
+		sinkSource: 2, depletion: 0, soak: 0, conduct: 0, heatExchange: 0,
+		fricOn: false, momentum: false,
+	});
+	g.reset();
+	g.fillSurface.fill.fill(0);
+	g.fillSurface.labelsDirty = true;
+	for (let y = 0; y < N; y++)
+		for (let x = 0; x < N; x++) if (x === 0 || y === 0 || x === N - 1 || y === N - 1) {
+			const i = (y + 1) * W + x + 1;
+			g.type[i] = SOLID;
+			g.gas.type[i] = SOLID;
+		}
+	g.markSolid();
+	const source = 20 * W + 16;
+	g.type[source] = SOURCE; // water tap only; the gas type map deliberately stays empty
+	g.water.bodyDirty = true;
+	g.water.labelObjects();
+	g.setLevel(28 * W + 16, 20);
+	g.initializeGasSurface(P0, T0);
+	const initialVolume = g.volume, initialMass = g.gas.mass, initialPressure = g.gas.pMean;
+	for (let k = 0; k < 240; k++) g.step();
+	assert.ok(g.volume > initialVolume + 2, `water source did not add volume: ${initialVolume} -> ${g.volume}`);
+	assert.ok(g.gas.pMean > initialPressure + 0.5, `trapped air was not compressed: ${initialPressure} -> ${g.gas.pMean}`);
+	assert.ok(Math.abs(g.gas.mass - initialMass) < 1e-3, `interface transfer created or lost gas: ${initialMass} -> ${g.gas.mass}`);
+	assert.ok(finite(g.gas.n, g.gas.U, g.gas.T, g.gas.p), "sealed-tank gas state is not finite");
 });

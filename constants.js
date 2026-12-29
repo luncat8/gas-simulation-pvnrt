@@ -17,3 +17,6 @@ const DRAG = 0.5; // 1/s, background drag so sloshing dies out
 const BOOST = 60; // cells/s, speed at which negative friction stops accelerating
 // Jacobi diagonal regulariser: keeps even a closed body positive definite. Shared by the Jacobi and multigrid paths.
 const PRESSURE_REG = 1e-4;
+// A thinner water share is air to both free-surface solvers. Keeping one threshold prevents residual films
+// from blocking gas in the combined solver after the water solver has already stopped counting them as wet.
+const FILL_EPS = 1e-3;
