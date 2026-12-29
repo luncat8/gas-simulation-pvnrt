@@ -39,7 +39,10 @@ class CombinedSolver {
 		this.v = f();
 		this.gas = new Gas(N, par);
 		this.water = new Water(N, par);
-		for (const key of ["fric", "ground", "held", "roof", "solid"]) this.water[key] = this.gas[key];
+		// fric/ground/held/roof are shared geometry; solid is NOT: each domain computes its own solid map
+		// from its own type map (water.type vs gas.type), so sharing it would let one domain's stale
+		// SOLID cells clobber the other's walls and let fluid leak through.
+		for (const key of ["fric", "ground", "held", "roof"]) this.water[key] = this.gas[key];
 		this.gas.reset(P0, T0);
 		this.water.setSurfaceMode("fill");
 		this.water.settle(T0);
@@ -51,7 +54,10 @@ class CombinedSolver {
 		return this.water.type;
 	}
 	get solid() {
-		return this.gas.solid;
+		// The combined scenes write walls to water.type (mirrored into gas.type), so the water's solid
+		// map is the authoritative wall geometry. Each domain keeps its own solid array for its own
+		// step; this getter exposes the shared wall view to the exchange and the composite display.
+		return this.water.solid;
 	}
 	get fric() {
 		return this.gas.fric;
@@ -144,8 +150,9 @@ class CombinedSolver {
 
 	reset() {
 		this.gas.reset(P0, T0);
-		this.water.resetSurface();
-		this.water.settle(T0);
+		// water.reset clears the water's own type map too: type is not shared, so a stale wall or tap
+		// from the previous scene would otherwise survive a scene switch and block the new placement.
+		this.water.reset();
 		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.markSolid();
 	}
@@ -170,10 +177,9 @@ class CombinedSolver {
 	}
 
 	step() {
-		this.water.step();
+		this.water.step(); // water.step already refreshes the water statistics
 		this.gas.step();
 		this.exchangeHeat();
-		this.water.statistics();
 		this.syncView();
 	}
 
@@ -190,12 +196,16 @@ class CombinedSolver {
 				if (!air && x > 1 && !solid[i - 1] && fill[i - 1] <= 0) air = i - 1;
 				if (!air && x < N && !solid[i + 1] && fill[i + 1] <= 0) air = i + 1;
 				if (!air || gas.n[air] <= 0) continue;
-				const ca = gas.n[air], cw = f;
-				const heat = (rate * ((ca * cw) / (ca + cw)) * (gas.T[air] - water.T[i]));
-				gas.U[air] -= heat;
-				gas.T[air] = gas.U[air] / ca;
-				gas.p[air] = R * gas.U[air];
-				water.T[i] += heat / cw;
+			const ca = gas.n[air], cw = f;
+			let heat = rate * ((ca * cw) / (ca + cw)) * (gas.T[air] - water.T[i]);
+			// Cap the heat so the gas never cools below T_MIN; whatever is left over stays in the gas,
+			// so the exchange stays conservative (no heat created or destroyed) while staying physical.
+			const floor = ca * T_MIN;
+			if (gas.U[air] - heat < floor) heat = gas.U[air] - floor;
+			gas.U[air] -= heat;
+			gas.T[air] = gas.U[air] / ca;
+			gas.p[air] = R * gas.U[air];
+			water.T[i] += heat / cw;
 				if (gas.T[air] > gas.hottest) gas.hottest = gas.T[air];
 				if (gas.T[air] < gas.tMin) gas.tMin = gas.T[air];
 				if (gas.T[air] > gas.tMax) gas.tMax = gas.T[air];

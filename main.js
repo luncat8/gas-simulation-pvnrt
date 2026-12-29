@@ -3,10 +3,11 @@
 
 const $ = (id) => document.getElementById(id);
 
-// The root page runs either solver; the header switches between them. Water has no house, devices or day/night.
+// The root page runs any of the three solvers; the header switches between them.
 const SOLVERS = {
 	gas: { label: "Gas", Solver: Gas, scenes: SCENES, defaults: DEFAULTS, first: "noise", load: loadScene },
 	liquid: { label: "Liquid", Solver: Water, scenes: WATER_SCENES, defaults: WATER_DEFAULTS, first: "noise", load: loadWaterScene },
+	combined: { label: "Combined", Solver: CombinedSolver, scenes: COMBINED_SCENES, defaults: COMBINED_DEFAULTS, first: "exchange", load: loadCombinedScene },
 };
 
 const run = new Run(SOLVERS, "gas");

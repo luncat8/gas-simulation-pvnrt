@@ -312,6 +312,54 @@ describe("water invariants", () => {
 	}
 });
 
+describe("thin-film temperature limiter", () => {
+	const fillWorld = (N = 16, par = {}) => world(N, { surface: "fill", gravity: true, depletion: 0, ...par });
+	const heatOf = (g) => cells(g).reduce((sum, i) => sum + g.T[i] * (g.wet[i] ? g.fillSurface.fill[i] : 0), 0);
+
+	it("clamps a thin surface cell into its neighbour range and conserves the fluid heat", () => {
+		const g = fillWorld();
+		g.setLevel(index(g, 0, 0), 7.5); // surface row 8 is a half-full film, row 9+ is bulk
+		const thin = index(g, 5, 7); // row 8 (0-indexed 7): fill 0.5, the thin film
+		assert.ok(g.fillSurface.fill[thin] > 0 && g.fillSurface.fill[thin] <= 0.5, `thin cell fill ${g.fillSurface.fill[thin]}`);
+		for (const i of cells(g)) if (g.wet[i]) g.T[i] = T0;
+		g.T[thin] = T0 + 200; // a new extremum the un-limited transport would create
+		const before = heatOf(g);
+		g.limitThinFilmT();
+		// The thin cell's extremum is gone: the excess heat is handed to the bulk, so the film is bounded.
+		assert.ok(g.T[thin] < T0 + 50, `thin cell not clamped: ${g.T[thin]}`);
+		assert.ok(Math.abs(heatOf(g) - before) < 1e-3, `heat not conserved: ${before} -> ${heatOf(g)}`);
+		assert.ok(finite(g));
+	});
+
+	it("leaves a uniform still surface untouched", () => {
+		const g = fillWorld();
+		g.setLevel(index(g, 0, 0), 6);
+		for (const i of cells(g)) if (g.wet[i]) g.T[i] = T0 + 10;
+		const before = heatOf(g);
+		g.limitThinFilmT();
+		assert.ok(Math.abs(heatOf(g) - before) < 1e-6, `still surface changed: ${before} -> ${heatOf(g)}`);
+		for (const i of cells(g)) if (g.wet[i]) assert.ok(Math.abs(g.T[i] - (T0 + 10)) < 1e-4, `cell moved ${g.T[i]}`);
+	});
+
+	it("is a no-op outside fill mode", () => {
+		const g = world(16, { gravity: true, depletion: 0 }); // full profile
+		for (const i of cells(g)) g.T[i] = T0 + ((i % 3) - 1) * 50;
+		const before = total(g, g.T);
+		g.limitThinFilmT();
+		assert.equal(total(g, g.T), before, "full profile must not be limited");
+	});
+
+	it("keeps a filled tank finite and bounded over a long run", () => {
+		const g = fillWorld(32, { sinkSource: 6, srcT: 500 });
+		g.setLevel(index(g, 0, 0), 18);
+		g.type[index(g, 8, 28)] = SOURCE;
+		g.markSolid();
+		run(g, 1800);
+		assert.ok(finite(g));
+		assert.ok(g.tMin >= T_MIN, `tMin ${g.tMin}`);
+	});
+});
+
 describe("gravity", () => {
 	it("holds a still tank down by a linear depth pressure and keeps the volume", () => {
 		const g = world(32, { gravity: true, depletion: 0 });

@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { load } = require("../experiments/load.js");
 
 const api = load("combined");
-const { CombinedSolver, COMBINED_DEFAULTS, COMBINED_HOUSE_SCENES, loadCombinedHouseScene, CombinedHouseState, TICK, T0 } = api;
+const { CombinedSolver, COMBINED_DEFAULTS, COMBINED_HOUSE_SCENES, COMBINED_SCENES, loadCombinedHouseScene, loadCombinedScene, CombinedHouseState, TICK, T0 } = api;
 
 function makeScene(id, N = 48) {
 	const g = new CombinedSolver(N, { ...COMBINED_DEFAULTS });
@@ -11,6 +11,13 @@ function makeScene(id, N = 48) {
 	const house = new CombinedHouseState(g);
 	house.load(setup);
 	return { g, house, setup };
+}
+
+function makeWatch(id, N = 64) {
+	const g = new CombinedSolver(N, { ...COMBINED_DEFAULTS });
+	const setup = loadCombinedScene(g, id, COMBINED_SCENES);
+	g.markSolid();
+	return { g, setup };
 }
 
 function finite(...arrays) {
@@ -75,9 +82,58 @@ test("combined waterfall stays finite and bounded", () => {
 
 test("combined facade exposes shared gas and water maps", () => {
 	const { g } = makeScene("pool");
-	assert.equal(g.solid, g.gas.solid);
+	// solid is the water's authoritative wall map (combined scenes write walls to water.type); gas keeps
+	// its own separate solid array so its markSolid cannot clobber the water's walls.
+	assert.equal(g.solid, g.water.solid);
+	assert.notEqual(g.gas.solid, g.water.solid);
 	assert.equal(g.type, g.water.type);
 	assert.equal(g.wet, g.water.wet);
 	assert.equal(g.fillSurface, g.water.fillSurface);
 	assert.equal(g.gas.surfaceFill, g.water.fillSurface.fill);
+});
+
+test("combined exchange scene warms the water surface from warm air", () => {
+	const { g } = makeWatch("exchange");
+	const { W, N } = g.water;
+	const fill = g.water.fillSurface.fill;
+	// Surface cell under the heater (x = N/2).
+	let surface = 0;
+	for (let y = 1; y <= N && !surface; y++) {
+		const i = y * W + Math.round(N / 2) + 1;
+		if (fill[i] > 0.5 && y > 1 && fill[i - W] <= 0) { surface = i; break; }
+	}
+	assert.ok(surface, "exchange scene has no free surface cell under the heater");
+	const before = g.water.T[surface];
+	for (let k = 0; k < 400; k++) g.step();
+	assert.ok(g.water.T[surface] > before + 1, `surface did not warm: ${before} -> ${g.water.T[surface]}`);
+	// The bulk below the surface should stay cooler than the warmed surface layer.
+	let deep = 0;
+	for (let y = Math.floor(surface / W) + 8; y <= N; y++) {
+		const i = y * W + Math.round(N / 2) + 1;
+		if (fill[i] > 0.9) { deep = i; break; }
+	}
+	assert.ok(deep, "exchange scene has no deep water cell");
+	assert.ok(g.water.T[deep] < g.water.T[surface], "bulk water did not stay cooler than the warmed surface");
+	assert.ok(finite(g.T, g.p, g.u, g.v, g.gas.n, g.gas.U, g.water.T), "exchange produced non-finite state");
+});
+
+test("combined U-tank scene flows water into the right chamber and compresses the air", () => {
+	const { g } = makeWatch("utube");
+	const { W, N } = g.water;
+	const fill = g.water.fillSurface.fill;
+	const rightCol = Math.round(0.75 * N);
+	const countRight = () => {
+		let s = 0;
+		for (let y = 1; y <= N; y++) {
+			const i = y * W + rightCol + 1;
+			if (!g.water.solid[i]) s += fill[i];
+		}
+		return s;
+	};
+	assert.ok(countRight() < 1, "right chamber should start empty");
+	for (let k = 0; k < 900; k++) g.step();
+	assert.ok(countRight() > 1, `right chamber did not fill with water: ${countRight()}`);
+	assert.ok(finite(g.T, g.p, g.u, g.v, g.gas.n, g.gas.U, g.water.T), "utube produced non-finite state");
+	assert.ok(g.water.tMax < 500, `utube water temperature ran away: ${g.water.tMax}`);
+	assert.ok(g.gas.pMax > g.gas.pMin, "utube air pressure did not change");
 });

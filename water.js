@@ -273,6 +273,9 @@ class Water {
 		// temperature oscillation. This conservative exchange damps that mode without
 		// reversing it; gravity-off liquid keeps its original passive-scalar behavior.
 		if (this.par.gravity && Water.ANTIALIAS > 0) this.antiAliasT(Water.ANTIALIAS);
+		// Thin free-surface films have little heat capacity, so the un-limited upwind transport above can
+		// create new temperature extrema there. Clamp them into the neighbour range, conserving heat.
+		this.limitThinFilmT();
 		this.time += sub * this.dt;
 		this.mass = this.volume;
 		this.mass0 = this.volume0;
@@ -299,6 +302,43 @@ class Water {
 			}
 		for (let y = 1; y <= N; y++)
 			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) T[i] = T1[i];
+	}
+
+	/** Conservative no-new-extremum limiter for thin free-surface cells. Upwind temperature transport has
+	 *  no flux limiter, so a sharp thermal front can create new extrema where a thin film (a cell with little
+	 *  water, fill <= SUPPORT_FILL) meets it; in a coupled two-phase model that flicker drives the surface.
+	 *  Clamp each thin cell's temperature into the range of its fluid neighbours and hand the excess heat back
+	 *  to those neighbours weighted by their fill, so the fluid's total heat is unchanged. Active only in
+	 *  fill mode: the full and level profiles keep their own, already bounded, transport. */
+	limitThinFilmT() {
+		const { N, W, solid, wet, T } = this;
+		if (this.par.surface !== "fill") return;
+		const f = this.fillSurface.fill;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1, e = i + N; i < e; i++, x++) {
+				if (solid[i] || !wet[i] || f[i] > SUPPORT_FILL) continue;
+				const a = x > 1 && !solid[i - 1] && wet[i - 1] ? i - 1 : 0;
+				const b = x < N && !solid[i + 1] && wet[i + 1] ? i + 1 : 0;
+				const c = y > 1 && !solid[i - W] && wet[i - W] ? i - W : 0;
+				const d = y < N && !solid[i + W] && wet[i + W] ? i + W : 0;
+				let lo = Infinity, hi = -Infinity, wsum = 0;
+				if (a) { lo = Math.min(lo, T[a]); hi = Math.max(hi, T[a]); wsum += f[a]; }
+				if (b) { lo = Math.min(lo, T[b]); hi = Math.max(hi, T[b]); wsum += f[b]; }
+				if (c) { lo = Math.min(lo, T[c]); hi = Math.max(hi, T[c]); wsum += f[c]; }
+				if (d) { lo = Math.min(lo, T[d]); hi = Math.max(hi, T[d]); wsum += f[d]; }
+				if (wsum <= 0) continue;
+				let delta = 0;
+				if (T[i] < lo) { delta = (lo - T[i]) * f[i]; T[i] = lo; }
+				else if (T[i] > hi) { delta = (T[i] - hi) * f[i]; T[i] = hi; }
+				if (delta <= 0) continue;
+				// Hand the heat to the neighbours in proportion to their capacity (fill): each gains
+				// `give` kelvin, which is `give * fill` of heat, so the total added equals `delta`.
+				const give = delta / wsum;
+				if (a) T[a] += give;
+				if (b) T[b] += give;
+				if (c) T[c] += give;
+				if (d) T[d] += give;
+			}
 	}
 
 	/** Objects and ambient depletion, each balanced inside the body of water it sits in.
