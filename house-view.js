@@ -14,7 +14,9 @@ function drawHouse(ctx, house, px) {
 		const x = (cell % W) - 1, y = Math.floor(cell / W) - 1;
 		if (object.kind === "door") drawDoor(ctx, gas, cell, x, y);
 		else if (object.kind === "heater") drawHeater(ctx, object, gas.T[cell], x, y);
-		else drawBlower(ctx, object, x, y);
+		else if (object.kind === "blower") drawBlower(ctx, object, x, y);
+		else if (object.kind === "tap") { drawTap(ctx, x, y, false); }
+		else if (object.kind === "drain") { drawTap(ctx, x, y, true); }
 	}
 	for (let k = 0; k < creatures.count; k++) drawCreature(ctx, creatures, k, W, px);
 	if (selected < 0) return;

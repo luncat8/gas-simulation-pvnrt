@@ -3,14 +3,15 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<title>Build a house in the water</title>
+		<title>Build a house with gravity</title>
 		<link rel="stylesheet" href="style.css" />
 		<link rel="stylesheet" href="build.css" />
 	</head>
 	<body>
 		<main class="app">
 			<header class="header">
-				<h1>Build a house in the water</h1>
+				<h1>Build a house with gravity</h1>
+				<div role="group" aria-label="Solver" class="group" id="mode-group"></div>
 				<div role="group" aria-label="Section" class="group" id="scene-group"></div>
 				<div role="group" aria-label="Grid" class="group" id="grid-group"></div>
 				<div role="group" aria-label="Playback" class="group">
@@ -63,10 +64,19 @@
 					</label>
 					<span class="check-note" id="tracer-hint" hidden>bright: from a source</span>
 				</span>
+			<span class="check-with-note" id="sky-row">
+				<label class="check" title="Sun and night sky heat and cool the ground, and the ground the gas. Roofs and held ground keep them away">
+					<input type="checkbox" id="opt-sky" />
+					Day and night
+				</label>
+				<span class="check-note" id="sky-time" hidden></span>
+			</span>
 			</header>
 
+			<section class="outdoors" id="outdoors" aria-label="Outdoors" hidden></section>
+
 			<div class="plot">
-				<section class="palette" aria-label="Building with water">
+				<section class="palette" aria-label="Building">
 					<div role="group" aria-label="Tool" class="tools" id="tool-group"></div>
 					<p class="muted text-xs" id="creature-count"></p>
 					<div class="card object-card">
@@ -74,13 +84,15 @@
 						<div id="object" hidden>
 							<div class="card-head">
 								<h2 id="object-title"></h2>
+								<span class="muted readout" id="object-used"></span>
 							</div>
 							<label class="check" id="object-opened" title="Keep the door open. Creatures open it for themselves anyway"><input type="checkbox" id="door-opened" />opened</label>
 						</div>
 					</div>
 					<div class="card" id="house-settings">
 						<div class="card-head">
-							<h2>Water</h2>
+							<h2 id="house-title">House</h2>
+							<span class="muted readout">uses <span id="house-used"></span></span>
 						</div>
 					</div>
 				</section>
@@ -95,16 +107,20 @@
 		</main>
 
 		<script src="constants.js"></script>
+		<script src="gas.js"></script>
 		<script src="surface.js"></script>
 		<script src="water-fill.js"></script>
 		<script src="water-pressure.js"></script>
 		<script src="water-view.js"></script>
 		<script src="water.js"></script>
+		<script src="devices.js"></script>
 		<script src="scene-maps.js"></script>
+		<script src="scenes.js"></script>
 		<script src="water-scenes.js"></script>
-		<script src="water-house-scenes.js"></script>
+		<script src="build-gravity-scenes.js"></script>
 		<script src="creatures.js"></script>
 		<script src="house-view.js"></script>
+		<script src="house.js"></script>
 		<script src="particles.js"></script>
 		<script src="view.js"></script>
 		<script src="history.js"></script>
@@ -117,9 +133,10 @@
 		<script src="panels.js"></script>
 		<script src="playback.js"></script>
 		<script src="header.js"></script>
+		<script src="outdoors.js"></script>
 		<script src="status.js"></script>
-		<script src="water-house-state.js"></script>
-		<script src="water-house-palette.js"></script>
-		<script src="water-house.js"></script>
+		<script src="build-gravity-state.js"></script>
+		<script src="build-gravity-palette.js"></script>
+		<script src="build-gravity.js"></script>
 	</body>
 </html>

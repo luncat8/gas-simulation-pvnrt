@@ -1,4 +1,4 @@
-// owns: what the player built on water-house.html: walls, doors, taps, drains, creatures, initial levels
+// owns: what the player built on build-gravity.html (liquid mode): walls, doors, taps, drains, creatures, initial levels
 // edit for: placing rules, door following, creature passability in water, level placement
 
 const WATER_FITTINGS = {
@@ -9,7 +9,7 @@ const WATER_FITTINGS = {
 const DEEP_WATER = 0.4; // fill fraction above which a creature will not step
 
 /**
- * The only writer of SOLID, SOURCE and SINK cells on water-house.html. A wall is a SOLID cell and
+ * The only writer of SOLID, SOURCE and SINK cells on build-gravity.html (liquid mode). A wall is a SOLID cell and
  * nothing else; doors, taps and drains are objects by cell. Scene data is in 64-grid units and is
  * scaled to the live grid here, where it is placed.
  */

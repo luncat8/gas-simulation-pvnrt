@@ -1,4 +1,4 @@
-// owns: water house sections as data and their loader: walls, objects, creatures, levels, scene presets
+// owns: build-gravity.html scenes as data and their loaders: walls, objects, creatures, levels, scene presets
 // edit for: section layouts, initial levels, per-scene sinkSource, soak and gForce presets
 
 // Coordinates are cells of the 64 grid, y growing downward; the actor scales them to the live grid.
@@ -73,7 +73,72 @@ const WATER_HOUSE_SCENES = {
 	},
 };
 
-/** Load a section: the liquid defaults and explicit user settings first, the scene's presets on top.
+/** Gas scenes for build-gravity.html: vertical cross-section houses with gas solver. */
+const GAS_HOUSE_SCENES = {
+	rooms: {
+		label: "Two rooms",
+		build(g) {
+			g.reset(P0, 270);
+			openEdge(g);
+			return {
+				par: { sky: true, cool: 30, depletion: 0, conduct: 3, gravity: true, gForce: 1.5, buoyancy: 2 },
+				house: {
+					walls: [
+						[16, 21, 47, 21], [16, 42, 47, 42], [16, 21, 16, 42], [47, 21, 47, 42], [33, 21, 33, 42],
+					],
+					objects: [
+						["door", 33, 31],
+						["door", 24, 42],
+						["heater", 20, 26],
+						["blower", 21, 26],
+					],
+					creatures: [[40, 41, 2], [8, 34, 0]],
+					roofs: [[16, 21, 47, 42]],
+				},
+			};
+		},
+	},
+	convection: {
+		label: "Convection",
+		build(g) {
+			const s = g.N / 64;
+			g.reset(P0, 270);
+			openEdge(g);
+			return {
+				par: { sky: true, cool: 30, depletion: 0, conduct: 3, gravity: true, gForce: 2 * s, buoyancy: 3 },
+				house: {
+					walls: [
+						[4, 18, 4, 55], [59, 18, 59, 55], [4, 55, 59, 55],
+					],
+					objects: [
+						["heater", 15, 53],
+						["heater", 48, 53, { target: 260 }],
+					],
+					creatures: [],
+					roofs: [[4, 18, 59, 55]],
+				},
+			};
+		},
+	},
+	empty_gas: {
+		label: "Empty plot",
+		build(g) {
+			g.reset(P0, 270);
+			openEdge(g);
+			return {
+				par: { sky: true, cool: 30, depletion: 0, conduct: 3, gravity: true, gForce: 1.5, buoyancy: 2 },
+				house: {
+					walls: [],
+					objects: [],
+					creatures: [],
+					roofs: [],
+				},
+			};
+		},
+	},
+};
+
+/** Load a water section: the liquid defaults and explicit user settings first, the scene's presets on top.
  *  The build only describes; the actor places walls, objects and levels (load order in run.js). */
 function loadWaterHouseScene(g, id, scenes = WATER_HOUSE_SCENES, userPar) {
 	const scene = scenes[id];
@@ -92,5 +157,19 @@ function loadWaterHouseScene(g, id, scenes = WATER_HOUSE_SCENES, userPar) {
 	g.setSurfaceMode("fill");
 	g.markSolid();
 	rememberSceneParameters(g, explicit, WATER_DEFAULTS, ["surface"]);
+	return setup;
+}
+
+/** Load a gas section: the gas defaults and explicit user settings first, the scene's presets on top. */
+function loadGasHouseScene(g, id, scenes = GAS_HOUSE_SCENES, userPar) {
+	const scene = scenes[id];
+	const explicit = sceneUserParameters(g, DEFAULTS, userPar);
+	g.reset();
+	g.par = { ...DEFAULTS, ...explicit };
+	const setup = scene.build(g);
+	setup.gas = g;
+	Object.assign(g.par, setup.par);
+	g.measureGround();
+	rememberSceneParameters(g, explicit, DEFAULTS);
 	return setup;
 }

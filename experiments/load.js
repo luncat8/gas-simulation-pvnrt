@@ -27,7 +27,7 @@ const TARGETS = {
 	},
 	waterhouse: {
 		dir: ".",
-		files: ["constants.js", "surface.js", "water-fill.js", "water-pressure.js", "water-view.js", "water.js", "scene-maps.js", "water-scenes.js", "water-house-scenes.js", "creatures.js", "water-house-state.js"],
+		files: ["constants.js", "surface.js", "water-fill.js", "water-pressure.js", "water-view.js", "water.js", "scene-maps.js", "water-scenes.js", "build-gravity-scenes.js", "creatures.js", "build-gravity-state.js"],
 		exports: "({ Water, WATER_FITTINGS, TICK, SOURCE, SINK, SOLID, DEFAULTS: WATER_DEFAULTS, SCENES: WATER_HOUSE_SCENES, loadScene: loadWaterHouseScene, WaterHouseState, Creatures, trace })",
 	},
 };
