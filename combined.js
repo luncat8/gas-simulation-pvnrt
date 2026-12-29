@@ -1,5 +1,5 @@
-// owns: the combined air/water solver, shared maps, moving-surface gas coupling and heat exchange
-// edit for: combined tick order, coupling rate and composite solver fields
+// owns: the combined air/water solver, shared maps, surface-pressure pockets, moving-surface gas coupling and heat exchange
+// edit for: combined tick order, coupling rates and composite solver fields
 
 const COMBINED_DEFAULTS = {
 	...DEFAULTS,
@@ -8,6 +8,16 @@ const COMBINED_DEFAULTS = {
 	gravity: true,
 	heatExchange: 2, // 1/s, relaxation rate between an air cell and its adjoining water surface
 };
+
+// A gas pocket's mean pressure deviation (kPa, from P0) becomes the water surface Dirichlet value,
+// scaled by the water substep: B = dt * SURFACE_PRESSURE_GAIN * (P_pocket - P0). Hydrostatic balance
+// therefore reads P_left - P_right = (GRAVITY * gForce / SURFACE_PRESSURE_GAIN) * (h_right - h_left)
+// in cells, so at the U-tank preset (gForce 3) each extra cell of column difference holds ~2 kPa.
+// The pocket mean, not the local cell pressure: the gas solver's gravity stratifies a tall pocket by
+// more than a water column weighs in this gain, which dams the water front at the pocket floor and
+// makes single surface cells flicker with gas waves. Gas weight at the interface is negligible next
+// to water, so the load is the pocket pressure, as in a manometer.
+const SURFACE_PRESSURE_GAIN = 15; // water potential per second per kPa
 
 /** Runs water first, then conservatively displaces gas at the moving surface before the gas pressure solve. */
 class CombinedSolver {
@@ -38,6 +48,11 @@ class CombinedSolver {
 		this.u = f();
 		this.v = f();
 		this.previousFill = f(); // effective water fill at the previous gas-coupling pass
+		this.surfacePressure = f(); // per-cell gas surface pressure deviation for the water projection, potential/s
+		this.gasPocket = new Int32Array(this.W * this.W); // dry-cell pocket labels for the surface pressure pass
+		this.pocketHeat = new Float64Array(this.W * this.W + 2);
+		this.pocketCells = new Int32Array(this.W * this.W + 2);
+		this.pocketStack = new Int32Array(this.W * this.W);
 		this.neighborCells = new Int32Array(4); // allocation-free neighbour scratch for interface transfers
 		this.gas = new Gas(N, par);
 		this.water = new Water(N, par);
@@ -48,6 +63,7 @@ class CombinedSolver {
 		this.gas.reset(P0, T0);
 		this.water.setSurfaceMode("fill");
 		this.water.settle(T0);
+		this.water.surfacePressure = this.surfacePressure;
 		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.markSolid();
 		this.captureGasFill();
@@ -219,6 +235,7 @@ class CombinedSolver {
 	}
 
 	step() {
+		this.updateSurfacePressure(); // gas pressure from the previous tick is this tick's water boundary
 		this.water.step(); // water.step already refreshes the water statistics
 		this.gas.surfaceFill = this.water.fillSurface.fill;
 		this.coupleGas();
@@ -228,12 +245,59 @@ class CombinedSolver {
 	}
 
 	/**
+	 * Feed each gas pocket's pressure into the water pressure solve as its surface Dirichlet value.
+	 * Pockets are the connected dry cells (fill <= FILL_EPS, the gas boundary's own rule); a pocket's
+	 * pressure is its mean R*U over its cells. A wet or thin cell inherits the value of the dry cell
+	 * above it in its column, so every bulk cell bordering the surface sees the pocket over it.
+	 * Uniform P0 gas gives zero, the standalone water gauge. Explicit (previous gas state), like the
+	 * displacement coupling after the water step.
+	 */
+	updateSurfacePressure() {
+		const { gas, water, W, N, surfacePressure, gasPocket, pocketHeat, pocketCells, pocketStack } = this;
+		const fill = water.fillSurface.fill, solid = water.solid, U = gas.U;
+		gasPocket.fill(0);
+		let pockets = 0;
+		for (let y = 1; y <= N; y++)
+			for (let x = 1, i = y * W + 1; x <= N; x++, i++) {
+				if (solid[i] || fill[i] > FILL_EPS || gasPocket[i]) continue;
+				const id = ++pockets;
+				let heat = 0, cells = 0, top = 0;
+				gasPocket[i] = id;
+				pocketStack[top++] = i;
+				while (top > 0) {
+					const c = pocketStack[--top], cx = c % W, cy = (c / W) | 0;
+					heat += U[c];
+					cells++;
+					if (cx > 1 && !solid[c - 1] && fill[c - 1] <= FILL_EPS && !gasPocket[c - 1]) { gasPocket[c - 1] = id; pocketStack[top++] = c - 1; }
+					if (cx < N && !solid[c + 1] && fill[c + 1] <= FILL_EPS && !gasPocket[c + 1]) { gasPocket[c + 1] = id; pocketStack[top++] = c + 1; }
+					if (cy > 1 && !solid[c - W] && fill[c - W] <= FILL_EPS && !gasPocket[c - W]) { gasPocket[c - W] = id; pocketStack[top++] = c - W; }
+					if (cy < N && !solid[c + W] && fill[c + W] <= FILL_EPS && !gasPocket[c + W]) { gasPocket[c + W] = id; pocketStack[top++] = c + W; }
+				}
+				pocketHeat[id] = heat;
+				pocketCells[id] = cells;
+			}
+		for (let x = 1; x <= N; x++) {
+			let dev = 0;
+			for (let y = 1; y <= N; y++) {
+				const i = y * W + x;
+				if (solid[i]) { surfacePressure[i] = 0; dev = 0; continue; }
+				if (fill[i] <= FILL_EPS) {
+					const id = gasPocket[i];
+					dev = SURFACE_PRESSURE_GAIN * (id && pocketCells[id] ? (R * pocketHeat[id]) / pocketCells[id] - P0 : 0);
+				}
+				surfacePressure[i] = dev;
+			}
+		}
+	}
+
+	/**
 	 * Couple the moving water boundary to the gas inventory. A rising fill displaces the gas in the
 	 * newly covered part of a cell into adjacent air; a receding fill lets air back in. Both moles and
 	 * heat are transferred, so this is not a pressure source and cannot create gas or energy. The gas
 	 * solver then equalizes the resulting pressure through its ordinary flux and velocity passes.
 	 *
-	 * This is deliberately a moving-boundary coupling, not a second two-phase pressure solve. Cells
+	 * The pressure feedback is the surface Dirichlet value in updateSurfacePressure (previous tick's
+	 * pocket pressures); this pass only moves the inventory the moving boundary displaces. Cells
 	 * below FILL_EPS are air in both solvers; larger wet cells remain a no-through gas boundary.
 	 */
 	coupleGas() {

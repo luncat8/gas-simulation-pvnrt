@@ -26,12 +26,14 @@ const COMBINED_SCENES = {
 		label: "U-tank",
 		profile: "fill",
 		// A U-tube: a narrow divider splits the box into two chambers, connected only by a channel at the
-		// bottom. The left chamber starts full of water, the right full of air. Water flows through the
-		// channel into the right, rising and compressing the trapped air above it. The channel is closed
-		// by a friction wall (MAZE_WALL) so the flow is throttled and stable, not a wide-open pipe.
+		// bottom. The left chamber starts full of water, the right full of air, and a heater in the left
+		// air heats the trapped gas there: its pressure pushes the water through the channel into the
+		// right, until gas pressure plus water column balance on both sides. The channel is closed by a
+		// friction wall (MAZE_WALL) so the flow is throttled and stable, not a wide-open pipe.
 		build(g) {
 			const { N, W, type, fric } = g, s = Math.max(1, Math.round(N / 64));
 			room(g, 0, 0, 63, 63);
+			g.devices.set([{ x: Math.round(0.25 * N), y: Math.round(0.12 * N), kind: "heater", target: 450, power: 1000 }]);
 			const dx = Math.round(32 * s);
 			// Divider stands to row 54; the channel under it is closed by a friction wall.
 			for (let y = s; y < 54 * s; y++) type.fill(SOLID, (y + 1) * W + dx + 1, (y + 1) * W + dx + 2 + 1);
@@ -41,8 +43,8 @@ const COMBINED_SCENES = {
 				views: ["pressure", "speed", "temperature"],
 				par: { surface: "fill", gravity: true, gForce: 3 * s, buoyancy: 2, depletion: 0, sinkSource: 0, srcT: 300, soak: 0, conduct: 1, heatExchange: 2, fricRate: 0.05 },
 				pin: [0.25, 0.6],
-				// Left filled to two thirds of the chamber height, right empty: water flows through and
-				// compresses the air in the right chamber.
+				// Left filled to two thirds of the chamber height, right empty: the heated left gas pushes
+				// water through, compressing the air in the right chamber until the columns balance it.
 				levels: [[left, 22 * s], [right, N]],
 			};
 		},

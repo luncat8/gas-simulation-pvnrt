@@ -71,12 +71,28 @@ class Pressure {
 		return true;
 	}
 
-	/** Solve A p = -rhs in place. `p` is warm-started from the previous substep; the coarse corrections start from zero. */
-	solve(par, domain, solid, rhs, p) {
+	/** Solve A p = -rhs in place. `p` is warm-started from the previous substep; the coarse corrections start from zero.
+	 *  `boundary` (optional padded-grid Dirichlet values, applied with `gain`) replaces the p = 0 air
+	 *  Dirichlet: each unknown gains gain * sum of its Dirichlet neighbours' values on its right-hand
+	 *  side, as the Jacobi neighbour sum does. Coarse levels solve the homogeneous correction, so only the fine f changes. */
+	solve(par, domain, solid, rhs, p, boundary = null, gain = 0) {
 		const fine = this.levels[0], n = fine.n, W = n + 2, fill = par.surface === "fill";
 		const rebuild = this.stale(domain, solid, fill, W);
 		this.loadFine(fine, domain, solid, rhs, p, W, fill, rebuild);
 		if (!fine.unknowns) return;
+		if (boundary) {
+			const { mask, solid: sol, f } = fine;
+			for (let y = 0, j = 0; y < n; y++)
+				for (let x = 0; x < n; x++, j++) {
+					if (!mask[j]) continue;
+					let b = 0;
+					if (x > 0 && !mask[j - 1] && !sol[j - 1]) b += boundary[(y + 1) * W + x];
+					if (x + 1 < n && !mask[j + 1] && !sol[j + 1]) b += boundary[(y + 1) * W + x + 2];
+					if (y > 0 && !mask[j - n] && !sol[j - n]) b += boundary[y * W + x + 1];
+					if (y + 1 < n && !mask[j + n] && !sol[j + n]) b += boundary[(y + 2) * W + x + 1];
+					f[j] += gain * b;
+				}
+		}
 		if (rebuild) for (let l = 1; l < this.levels.length; l++) this.buildCoarse(this.levels[l], this.levels[l - 1]);
 		for (let cycle = 0; cycle < MG_CYCLES; cycle++) this.vcycle(0);
 		for (let y = 0, j = 0; y < n; y++)

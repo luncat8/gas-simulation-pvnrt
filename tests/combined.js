@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { load } = require("../experiments/load.js");
 
 const api = load("combined");
-const { CombinedSolver, COMBINED_DEFAULTS, COMBINED_HOUSE_SCENES, COMBINED_SCENES, loadCombinedHouseScene, loadCombinedScene, CombinedHouseState, TICK, T0 } = api;
+const { CombinedSolver, COMBINED_DEFAULTS, COMBINED_HOUSE_SCENES, COMBINED_SCENES, loadCombinedHouseScene, loadCombinedScene, CombinedHouseState, TICK, T0, P0, R, SURFACE_PRESSURE_GAIN } = api;
 
 function makeScene(id, N = 48) {
 	const g = new CombinedSolver(N, { ...COMBINED_DEFAULTS });
@@ -147,6 +147,58 @@ test("combined U-tank scene flows water into the right chamber and compresses th
 	assert.ok(finite(g.T, g.p, g.u, g.v, g.gas.n, g.gas.U, g.water.T), "utube produced non-finite state");
 	assert.ok(g.water.tMax < 500, `utube water temperature ran away: ${g.water.tMax}`);
 	assert.ok(rightPressure() > initialRightPressure + 1, `trapped right-chamber air did not compress: ${initialRightPressure} -> ${rightPressure()}`);
+});
+
+test("combined U-tank heated gas pushes water to the low-pressure chamber and balances", () => {
+	const columns = (g) => {
+		const { W, N } = g.water, fill = g.water.fillSurface.fill;
+		const sum = (x) => {
+			let s = 0;
+			for (let y = 0; y < N; y++) {
+				const i = (y + 1) * W + x + 1;
+				if (!g.water.solid[i]) s += fill[i];
+			}
+			return s;
+		};
+		return [sum(Math.round(0.25 * N)), sum(Math.round(0.75 * N))];
+	};
+	const run = (heatK) => {
+		const { g } = makeWatch("utube");
+		if (!heatK) g.gas.devices.clear();
+		const { W, N } = g.water, fill = g.water.fillSurface.fill, divider = Math.round(32 * (N / 64));
+		if (heatK)
+			for (let y = 0; y < N; y++)
+				for (let x = 0; x < divider; x++) {
+					const i = (y + 1) * W + x + 1;
+					if (g.water.solid[i] || fill[i] > 1e-3 || g.gas.n[i] <= 0) continue;
+					g.gas.T[i] = heatK;
+					g.gas.U[i] = g.gas.n[i] * heatK;
+					g.gas.p[i] = R * g.gas.U[i];
+				}
+		g.gas.hottest = Math.max(g.gas.hottest, heatK);
+		const volume0 = g.volume, mass0 = g.gas.mass;
+		for (let k = 0; k < 1800; k++) g.step();
+		const [colL, colR] = columns(g);
+		const pocket = (x) => P0 + g.surfacePressure[(1 + 1) * W + x + 1] / SURFACE_PRESSURE_GAIN;
+		return {
+			g, colL, colR,
+			pocketDp: pocket(Math.round(0.25 * N)) - pocket(Math.round(0.75 * N)),
+			volumeDrift: Math.abs(g.volume - volume0),
+			massDrift: Math.abs(g.gas.mass - mass0),
+		};
+	};
+	const cold = run(0), hot = run(450);
+	// Heating the left pocket raises its pressure enough to hold measurably more water in the right.
+	assert.ok(hot.colR > cold.colR + 1, `heated gas did not push water right: cold ${cold.colR} hot ${hot.colR}`);
+	assert.ok(hot.colL < cold.colL - 1, `heated side level did not fall: cold ${cold.colL} hot ${hot.colL}`);
+	// Balance: pocket pressure difference (left - right) carries the column difference (right - left)
+	// at the gain's kPa per cell (2 at this preset), instead of the old equal-levels outcome.
+	const diff = hot.colR - hot.colL, ratio = hot.pocketDp / diff;
+	assert.ok(hot.pocketDp < 0 && diff < 0, `balance signs disagree: dp ${hot.pocketDp} diff ${diff}`);
+	assert.ok(ratio > 1.2 && ratio < 3.2, `pocket dp / column diff ${ratio} kPa/cell, expected near 2`);
+	assert.ok(Math.abs(diff) > 5, `columns equalised instead of balancing: diff ${diff}`);
+	assert.ok(hot.volumeDrift < 0.1 && hot.massDrift < 1e-3, `drift vol ${hot.volumeDrift} mass ${hot.massDrift}`);
+	assert.ok(finite(hot.g.T, hot.g.p, hot.g.u, hot.g.v, hot.g.gas.n, hot.g.gas.U, hot.g.water.T), "heated utube produced non-finite state");
 });
 
 test("combined water source displaces trapped air and raises its pressure without creating gas", () => {

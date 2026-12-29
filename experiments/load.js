@@ -33,7 +33,7 @@ const TARGETS = {
 	combined: {
 		dir: ".",
 		files: ["constants.js", "gas.js", "devices.js", "scene-maps.js", "scenes.js", "surface.js", "water-fill.js", "water-pressure.js", "water-view.js", "water.js", "water-scenes.js", "combined.js", "combined-scenes.js", "build-gravity-scenes.js", "creatures.js", "house.js", "build-gravity-state.js"],
-		exports: "({ CombinedSolver, COMBINED_DEFAULTS, COMBINED_SCENES, loadCombinedScene, Gas, Water, COMBINED_HOUSE_SCENES, loadCombinedHouseScene, CombinedHouseState, House, WaterHouseState, TICK, T0, P0, R, SOURCE, SINK, SOLID, trace })",
+		exports: "({ CombinedSolver, COMBINED_DEFAULTS, COMBINED_SCENES, loadCombinedScene, Gas, Water, COMBINED_HOUSE_SCENES, loadCombinedHouseScene, CombinedHouseState, House, WaterHouseState, TICK, T0, P0, R, SOURCE, SINK, SOLID, trace, SURFACE_PRESSURE_GAIN, GRAVITY })",
 	},
 };
 

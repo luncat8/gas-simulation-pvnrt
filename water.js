@@ -112,6 +112,7 @@ class Water {
 		this.levelSurface = null;
 		this.fillSurface = null;
 		this.surfaces = null;
+		this.surfacePressure = null; // combined mode only: surface Dirichlet deviation in potential/s, null keeps p = 0 air
 		this.pressure = new Pressure(N);
 		this.waterView = new WaterView(N);
 		this.setSurfaceMode(par.surface || false);
@@ -693,6 +694,8 @@ class Water {
 		const { N, W, u, v, u1, v1, rhs, q, solid, wet, par } = this, surf = par.surface, fillMode = surf === "fill";
 		const fillSurface = fillMode ? this.fillSurface : null;
 		const domain = fillMode ? fillSurface.bulk : wet; // fill mode projects on bulk cells; thin surface cells are air to the pressure
+		const ext = fillMode ? this.surfacePressure : null;
+		const extGain = ext ? this.dt : 0; // boundary values are potential/s; the substep makes them potential
 		let p = this.p, p1 = this.p1;
 		let sum = 0, count = 0;
 		if (fillMode) {
@@ -728,7 +731,7 @@ class Water {
 				for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && (!surf || wet[i])) rhs[i] -= correction;
 		if (par.pressure === "multigrid")
 			// Warm-starts from `p` like the Jacobi path; the V-cycle converges further per tick on large grids.
-			this.pressure.solve(par, domain, solid, rhs, p);
+			this.pressure.solve(par, domain, solid, rhs, p, ext, extGain);
 		else {
 			for (let k = 0; k < PRESSURE_ITERS; k++) {
 				for (let y = 1; y <= N; y++)
@@ -739,13 +742,13 @@ class Water {
 						}
 						let neighbours = 0, total = 0, active = 0;
 						if (x > 1 && !solid[i - 1] && (!surf || domain[i - 1])) { total += p[i - 1]; active++; }
-						else if (fillMode && x > 1 && !solid[i - 1]) active++;
+						else if (fillMode && x > 1 && !solid[i - 1]) { active++; if (ext) total += extGain * ext[i - 1]; }
 						if (x < N && !solid[i + 1] && (!surf || domain[i + 1])) { total += p[i + 1]; active++; }
-						else if (fillMode && x < N && !solid[i + 1]) active++;
+						else if (fillMode && x < N && !solid[i + 1]) { active++; if (ext) total += extGain * ext[i + 1]; }
 						if (y > 1 && !solid[i - W] && (!surf || domain[i - W])) { total += p[i - W]; active++; }
-						else if (fillMode && y > 1 && !solid[i - W]) active++;
+						else if (fillMode && y > 1 && !solid[i - W]) { active++; if (ext) total += extGain * ext[i - W]; }
 						if (y < N && !solid[i + W] && (!surf || domain[i + W])) { total += p[i + W]; active++; }
-						else if (fillMode && y < N && !solid[i + W]) active++;
+						else if (fillMode && y < N && !solid[i + W]) { active++; if (ext) total += extGain * ext[i + W]; }
 						neighbours = active;
 						p1[i] = neighbours ? (total - rhs[i]) / (neighbours + PRESSURE_REG) : 0;
 					}
@@ -768,6 +771,12 @@ class Water {
 					const b = body[i];
 					if (b && !anchored[b] && pCount[b] && domain[i]) pressure[i] -= pSum[b] / pCount[b];
 				}
+			// The face correction below reads the neighbour pressure across the surface: give every
+			// non-domain cell its Dirichlet value there, so a high-pressure gas pushes its face down
+			// (and a low-pressure one draws it up) exactly as the solve imposed it on the bulk cells.
+			if (ext)
+				for (let y = 1; y <= N; y++)
+					for (let i = y * W + 1, e = i + N; i < e; i++) if (!solid[i] && !domain[i]) pressure[i] = extGain * ext[i];
 		} else {
 			let mean = 0, fluid = 0;
 			for (let y = 1; y <= N; y++)

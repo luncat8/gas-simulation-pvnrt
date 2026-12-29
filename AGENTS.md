@@ -61,7 +61,7 @@ getObj().data().action()
 	water.js — owns the incompressible staggered-grid solver, liquid `full | level | fill` profile selection and active surface allocation, balanced source/depletion terms, brushes and ground exchange. edit for passes, profile wiring and water constants.
 	surface.js — owns the free water surface in "level" mode: one level per body, volumes, wet cells, source/sink/drain exchange on levels. edit for level rule, relabel transfer, volume exchange.
 	water-fill.js — owns the free water surface in "fill" mode: per-cell fill transported by face velocities, wet-body labels, explicit source/sink/drain fill terms. edit for fill transport, wet-body labels, Dirichlet air boundary.
-	combined.js — owns the combined air+water solver facade, shared maps, water-first tick order and interface heat/moving-surface gas coupling. edit for coupling rates, composite view and combined defaults.
+	combined.js — owns the combined air+water solver facade, shared maps, water-first tick order, gas-pocket surface pressure, interface heat and moving-surface gas coupling. edit for coupling rates, composite view and combined defaults.
 	scenes.js — owns gas defaults and the noise/flat/vertical/maze/house scenes. edit for gas scene parameters.
 	water-scenes.js — owns liquid defaults and all liquid scenes, including each scene's `full | level | fill` profile. edit for liquid scene parameters, profiles and route fixtures.
 	run.js — owns the running simulation of a page and its solver modes (the gas|liquid|combined switch). edit for scenes, restart, tick order, setMode. `actors` are what the player built and what moves in it.
